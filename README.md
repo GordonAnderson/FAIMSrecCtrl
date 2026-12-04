@@ -96,6 +96,8 @@ New commands:
 | `SFETTL,p,C` / `GFETT,p` | FET temperature limit / heatsink temperature |
 | `SFETFL,p,v` / `GFETF,p` | FET minimum flow / flow |
 | `SPCAL,p,D\|A,i,m,b` / `GPCAL,p,D\|A,i` | Per-port DAC/ADC calibration |
+| `CALCV,1\|2,V` / `CALBIAS,1\|2,V` | Two-point CV / Bias calibration (setpoint and monitor) from a meter reading |
+| `SCBCAL,CV\|BIAS,D\|A,m,b` / `GCBCAL,CV\|BIAS,D\|A` | CV / Bias DAC or ADC calibration, set / read directly |
 | `GFAULT` / `CLRFAULT` | Latched fault reason / clear |
 | `?MAXPWR` | Total power limit |
 

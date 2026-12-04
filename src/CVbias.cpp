@@ -10,7 +10,12 @@
 #include "FAIMSrecCtrl.h"
 #include "Hub.h"
 #include <Devices.h>
+#include <Errors.h>
+#include <commandProcessor.h>
 #include <math.h>
+#include <string.h>
+
+extern commandProcessor cp;
 
 #define HIGHRES
 
@@ -18,6 +23,7 @@ float CVmonV = -1, BIASmonV = -1;
 static float lastCV = NAN, lastBias = NAN;
 static float activeCV;        // CV actually applied (scan/toggle can override data.CV)
 static bool  cvOverride = false;
+static int   dacCounts[2] = {-1, -1};   // Last coarse counts written: [0] CVSET, [1] BIASSET
 
 void cvBiasInit(void)
 {
@@ -45,6 +51,7 @@ void setCVvalue(float v)
 static void writeDAC(DACchan *dchan, float value)
 {
   int cnts = Value2Counts(value, dchan);
+  dacCounts[dchan->Chan == CVSET ? 0 : 1] = cnts;
   #ifdef HIGHRES
   int cnts_fine = cnts;
   if ((cnts & 0x0F) != 0)
@@ -80,4 +87,94 @@ void cvBiasUpdate(bool update)
   if (update || (data.Bias != lastBias)) { writeDAC(biasDac, data.Bias); lastBias = data.Bias; }
   readADC(cvAdc, &CVmonV);
   readADC(biasAdc, &BIASmonV);
+}
+
+// =============================================================================
+//  Calibration
+// =============================================================================
+//  Two-point calibration, run with the system enabled and a meter on the output:
+//    1. ?CV to a value near one end (e.g. SCV,-200), read the meter,
+//       send CALCV,1,<meter V>
+//    2. ?CV to a value near the other end (e.g. SCV,200), read the meter,
+//       send CALCV,2,<meter V>
+//  Point 2 computes the DAC (setpoint) and ADC (monitor) m,b and applies them.
+//  SAVE to keep them. CALBIAS works the same with ?BIAS.
+//  The DAC counts used are the ones actually written for the present setpoint;
+//  the ADC counts are a fresh averaged reading taken when the point is sent.
+//  CALCV / CALBIAS follow ?REVCVB: they calibrate the hardware channel that
+//  the CV (or Bias) value is driving now. SCBCAL / GCBCAL address the stored
+//  channels by hardware path (CV = IC12 / CVMON, BIAS = IC13 / BIASMON).
+//  Point 2 is refused if ?REVCVB changed since point 1. Points are not saved.
+
+struct CalPoint { bool valid; bool cvPath; float v; int dac; int adc; };
+static CalPoint calPt[2];             // [0] CV, [1] Bias (logical output)
+
+static void calPoint(int which)       // which: 0 = CV, 1 = Bias
+{
+  int pt; float meas;
+  if (!cp.getValue(&pt, 1, 2) || !cp.getValue(&meas, -300, 300)) { cp.sendNAK(ERR_BADARG); return; }
+  // Output must be on and holding a fixed value
+  if (!ctrlAddrValid() || !data.Enable || scanActive() || (which == 0 && data.EnableAlt))
+  { cp.sendNAK(ERR_BADARG); return; }
+
+  bool cvPath = (which == 0) != data.RevCVbias;     // true: hardware CV path drives this output
+  DACchan *dac = cvPath ? &data.CVsetCtrl : &data.BIASsetCtrl;
+  ADCchan *adc = cvPath ? &data.CVmon     : &data.BIASmon;
+  int dcnt = dacCounts[cvPath ? 0 : 1];
+  int acnt = AD5593readADC(data.CtrlAddr, adc->Chan, 64);
+  if (dcnt < 0 || acnt < 0) { cp.sendNAK(ERR_BADARG); return; }
+
+  CalPoint &cp1 = calPt[which];
+  if (pt == 1)
+  {
+    cp1 = {true, cvPath, meas, dcnt, acnt};
+    cp.sendACK();
+    return;
+  }
+  // Point 2: need point 1 and a usable span
+  if (!cp1.valid || cp1.cvPath != cvPath || fabsf(meas - cp1.v) < 10.0f || dcnt == cp1.dac || acnt == cp1.adc)
+  { cp.sendNAK(ERR_BADARG); return; }
+  float dm = (float)(dcnt - cp1.dac) / (meas - cp1.v);
+  float am = (float)(acnt - cp1.adc) / (meas - cp1.v);
+  dac->m = dm; dac->b = (float)cp1.dac - dm * cp1.v;
+  adc->m = am; adc->b = (float)cp1.adc - am * cp1.v;
+  cp1.valid = false;
+  if (which == 0) CVmonV = -1; else BIASmonV = -1;   // restart monitor filters
+  cvBiasUpdate(true);                                // re-apply setpoints with the new cal
+  cp.sendACK();
+}
+
+void calCV(void)   { calPoint(0); }
+void calBias(void) { calPoint(1); }
+
+static bool getCalTarget(DACchan **dac, ADCchan **adc, bool *isDac)
+{
+  char *ch, *k;
+  if (!cp.getValue(&ch, "CV,BIAS") || !cp.getValue(&k, "D,A")) { cp.sendNAK(ERR_BADARG); return false; }
+  bool cv = strcmp(ch, "CV") == 0;
+  *dac = cv ? &data.CVsetCtrl : &data.BIASsetCtrl;
+  *adc = cv ? &data.CVmon     : &data.BIASmon;
+  *isDac = k[0] == 'D';
+  return true;
+}
+
+// SCBCAL,CV|BIAS,D|A,m,b — set a CV/Bias DAC or ADC calibration directly
+void setCVbiasCal(void)
+{
+  DACchan *dac; ADCchan *adc; bool isDac; float m, b;
+  if (!getCalTarget(&dac, &adc, &isDac)) return;
+  if (!cp.getValue(&m) || !cp.getValue(&b) || m == 0) { cp.sendNAK(ERR_BADARG); return; }
+  if (isDac) { dac->m = m; dac->b = b; cvBiasUpdate(true); }
+  else       { adc->m = m; adc->b = b; CVmonV = BIASmonV = -1; }
+  cp.sendACK();
+}
+
+// GCBCAL,CV|BIAS,D|A — returns chan,m,b
+void getCVbiasCal(void)
+{
+  DACchan *dac; ADCchan *adc; bool isDac;
+  if (!getCalTarget(&dac, &adc, &isDac)) return;
+  cp.sendACK(false);
+  if (isDac) { cp.print((int)dac->Chan); cp.print(","); cp.print(dac->m, 4); cp.print(","); cp.println(dac->b, 4); }
+  else       { cp.print((int)adc->Chan); cp.print(","); cp.print(adc->m, 4); cp.print(","); cp.println(adc->b, 4); }
 }

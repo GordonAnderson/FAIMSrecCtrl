@@ -165,6 +165,10 @@ void cvBiasInit(void);
 void cvBiasUpdate(bool update = false);
 void cvBiasEnable(bool ena);
 void setCVvalue(float v);
+void calCV(void);
+void calBias(void);
+void setCVbiasCal(void);
+void getCVbiasCal(void);
 
 // Scan.cpp
 void startToggle(void);
