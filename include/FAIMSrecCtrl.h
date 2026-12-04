@@ -1,0 +1,183 @@
+// =============================================================================
+//  FAIMSrecCtrl — MODULE HEADER
+//  Rectangular waveform FAIMS system controller (FAIMSrecCtrlR1.0, Teensy 4.0)
+// =============================================================================
+//
+//  System: one controller + N power-supply (PS) modules + N FET switch modules.
+//  Two ways to give every AD5593R a unique view (selected automatically):
+//    Address mode — the selected plan: one LTC4316 translator per module
+//                   cable (J14 FET chain XOR 0x08, J15 PS chain XOR 0x0A),
+//                   modules on a chain told apart by A0 strap
+//                   (docs/Translator_Design.md).
+//    Hub mode     — TCA9548A at HUB_ADDR found; one module per hub channel,
+//                   port = channel (docs/Hub_Design.md, deferred).
+//  Each port's module address (Port[].Addr) and the controller IC11 address
+//  (CtrlAddr) are saved settings, so both rework options are supported.
+//
+//  Pin and AD5593R channel assignments below were taken from
+//  FAIMSrecCtrlR1.0.sch / PSmoduleR1.0.sch / FETswitchModuleR1.0.sch.
+//  Items marked VERIFY are inferred and need bench confirmation.
+// =============================================================================
+#pragma once
+#include <Arduino.h>
+#include <Devices.h>
+
+#define SIGNATURE  0xAA55A5A8     // Change when the Data layout changes
+
+#ifndef HUB_CHANNELS
+#define HUB_CHANNELS 8
+#endif
+
+// ── Teensy 4.0 pin assignments (FAIMSrecCtrlR1.0) ────────────────────────────
+#define RFONLED     0     // RF ON LED, active low (LED cathode)
+#define STATUSLED   1     // Status/fault LED, active low
+#define TRIGOUT     2     // Trigger out (via 74LVC1G17 buffer to BNC J9)
+#define TRIGIN      3     // Trigger in (BNC J10)
+#define PULSEIN     4     // JP2: external Pulse In (BNC J11) or D2IN — VERIFY use
+#define CONTROLPB   5     // Front panel Mode push button
+#define AUX24VENA2  7     // Aux 24V supply output 2 enable (Q4)
+#define AUX24VENA1  8     // Aux 24V supply output 1 enable (Q3)
+#define BUZZER      11    // Buzzer driver (Q5 -> J12)
+#define RFONLT      12    // RF ON light driver (Q6 -> J13)
+#define D2STAT      15    // PS port (J15) RJ45 status LED, active low
+#define D2DIR       16    // PS port digital line direction, HIGH = transmit
+#define D2OUT       17    // PS port digital line data out
+#define D1IN        20    // FET port digital line data in
+#define D1STAT      21    // FET port (J14) RJ45 status LED, active low
+#define D1DIR       22    // FET port digital line direction, HIGH = transmit
+#define D1OUT       23    // FET port digital line = FAIMS waveform (FlexPWM4.1)
+#define SDA0        18    // Wire: controller AD5593R + isolated module bus
+#define SCL0        19
+
+#define WAVEFORM_PIN  D1OUT
+
+// ── I2C addresses ────────────────────────────────────────────────────────────
+#define HUB_ADDR          0x70    // TCA9548A (A2..A0 = 0)
+#define DEF_MODULE_ADDR   0x11    // Module AD5593R as built (R3 fitted, R4 open per BOM).
+                                  // Equals DEF_CTRL_ADDR on purpose: a port is unusable
+                                  // until its translated address is set with SMADDR.
+#define DEF_CTRL_ADDR     0x11    // Controller IC11 as built (R40 fitted), untranslated
+// Translated module addresses (docs/Translator_Design.md section 2)
+#define ADDR_FET1         0x19    // J14 translator XOR 0x08, module strapped 0x11
+#define ADDR_FET2         0x18    // J14 translator XOR 0x08, module strapped 0x10
+#define ADDR_PS1          0x1B    // J15 translator XOR 0x0A, module strapped 0x11
+#define ADDR_PS2          0x1A    // J15 translator XOR 0x0A, module strapped 0x10
+
+// ── Controller AD5593R (IC11) channel map — matches FAIMSrect 4.x ────────────
+#define CVSET        0    // DAC  CV coarse     -> HVAMP-250 IC12
+#define CVMON        1    // ADC  CV monitor
+#define BIASSET      2    // DAC  Bias coarse   -> HVAMP-250 IC13
+#define BIASMON      3    // ADC  Bias monitor
+#define PSENA        5    // DO   +-250V converter enable (Q7), 1 = on
+#define CVSETfine    6    // DAC  CV fine
+#define BIASSETfine  7    // DAC  Bias fine
+
+// ── Limits ───────────────────────────────────────────────────────────────────
+#define MAXV         2000     // Peak-to-peak RF voltage limit
+#define MAXPWR       10       // Per HV supply power limit, W — VERIFY
+#define FILTER       0.1f
+
+// ── Module types (one per hub port, set by command and saved) ────────────────
+enum ModuleType : uint8_t
+{
+  MOD_NONE = 0,
+  MOD_PS   = 1,
+  MOD_FET  = 2
+};
+
+// ── Per-port module configuration and calibration (persistent) ───────────────
+//  PS module:  dac[0]=voltage ctrl, dac[1]=current ctrl, adc[0]=V mon, adc[1]=I mon
+//  FET module: dac[0]=temp threshold, adc[0]=heatsink temp, adc[1]=flow
+typedef struct
+{
+  ModuleType  Type;
+  uint8_t     Addr;           // Module AD5593R I2C address as seen by the controller
+  char        Name[12];       // e.g. "HV+", "HV-", "FET1"
+  float       Vset;           // PS: output voltage setpoint, V
+  float       Iset;           // PS: current limit setpoint, mA
+  float       TempLimit;      // FET: heatsink over-temperature trip, C
+  float       FlowMin;        // FET: minimum flow, sensor units
+  DACchan     dac[2];
+  ADCchan     adc[2];
+} PortConfig;
+
+// ── Persistent data ──────────────────────────────────────────────────────────
+typedef struct
+{
+  int16_t       Size;
+  char          Name[20];
+  int8_t        Rev;
+  // Waveform
+  bool          Enable;
+  int           Freq;           // Hz
+  float         Duty;           // %
+  float         Voltage;        // Peak to peak, V
+  float         MaxPower;       // W
+  float         LoadC;          // pF
+  // CV / Bias
+  float         CV;
+  float         Bias;
+  bool          RevCVbias;
+  float         CValt;
+  bool          EnableAlt;
+  float         CVstart;
+  float         CVstop;
+  int           Duration;       // mS
+  bool          ScanExtTrig;
+  DACchan       CVsetCtrl;
+  ADCchan       CVmon;
+  DACchan       BIASsetCtrl;
+  ADCchan       BIASmon;
+  // Module bus
+  uint8_t       CtrlAddr;       // Controller IC11 address (0x11 as built; 0x10 if R40->R41)
+  PortConfig    Port[HUB_CHANNELS];
+  unsigned int  Signature;
+} Data;
+
+// ── Runtime (not saved) ──────────────────────────────────────────────────────
+typedef struct
+{
+  bool   present;        // AD5593R answered on this hub channel
+  bool   initialized;    // AD5593R configured for the port's module type
+  float  mon[2];         // Filtered monitor values (meaning per module type)
+  bool   enabled;
+  bool   fault;
+} PortState;
+
+extern Data       data;
+extern PortState  portState[HUB_CHANNELS];
+extern float      CVmonV, BIASmonV, power;
+extern bool       faultLatched;
+
+// ── Forward declarations ─────────────────────────────────────────────────────
+void SaveSettings(void);
+void RestoreSettings(void);
+void bootloader(void);
+void systemEnable(bool ena);
+
+// Waveform.cpp
+void waveformInit(void);
+void waveformApply(bool update = false);
+void waveformOff(void);
+
+// CVbias.cpp
+void cvBiasInit(void);
+void cvBiasUpdate(bool update = false);
+void cvBiasEnable(bool ena);
+void setCVvalue(float v);
+
+// Scan.cpp
+void startToggle(void);
+void startScan(void);
+void stopScan(void);
+void isScanning(void);
+void scanInit(void);
+bool scanActive(void);
+
+// Protection.cpp
+void protectionUpdate(void);
+void clearFault(void);
+void reportFault(const char *why);
+
+// Scripts.cpp
+void scriptsInit(void);
