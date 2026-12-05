@@ -13,6 +13,8 @@
 //    I2CWR,addr,ptr,val    write one 16-bit word (system must be off; GPIO
 //                          output register 09 is refused, use the enable cmds)
 //    SI2CCLK,kHz / GI2CCLK bus clock, 100 or 400 (saved with SAVE)
+//    I2CRESET              stuck-bus recovery now
+//    GI2CSTAT              kHz,SDA,SCL,module drops,recoveries,last recovery
 // =============================================================================
 #pragma once
 #include <Arduino.h>
@@ -24,4 +26,7 @@ void i2cInit(void);               // Wire.begin + saved clock
 void i2cApplyClock(void);
 bool i2cSDA(void);                // line levels (readable while Wire owns the pins)
 bool i2cSCL(void);
+bool i2cRecover(void);            // 9 SCL clocks + STOP + LPI2C reset; true if both lines high
+void i2cNoteDrop(void);           // a configured module stopped answering
+void i2cService(void);            // from Update(): auto recovery, max once a second
 CommandList *i2cCmdList(void);

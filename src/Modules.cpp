@@ -4,6 +4,7 @@
 #include "FAIMSrecCtrl.h"
 #include "Hub.h"
 #include "Modules.h"
+#include "I2Cbus.h"
 #include <Devices.h>
 #include <Errors.h>
 #include <string.h>
@@ -251,7 +252,7 @@ void modulesUpdate(void)
     {
       int tc = modReadADC(i, p.adc[0].Chan, 1);
       int fc = (tc < 0) ? -1 : modReadADC(i, p.adc[1].Chan, 1);
-      if (tc < 0 || fc < 0) { s.initialized = false; continue; }    // lost the module
+      if (tc < 0 || fc < 0) { s.initialized = false; i2cNoteDrop(); continue; }    // lost the module
       float tv = countsToVolts(tc);
       s.rtdErr = tv > RTD_V_OPEN ? 1 : (tv < RTD_V_SHORT ? 2 : 0);
       float t = rtdTempFromVolts(tv);
@@ -266,7 +267,7 @@ void modulesUpdate(void)
     for (int j = 0; j < 2; j++)
     {
       int cnts = modReadADC(i, p.adc[j].Chan, 1);   // single read; IIR below does the smoothing
-      if (cnts < 0) { s.initialized = false; break; }       // lost the module
+      if (cnts < 0) { s.initialized = false; i2cNoteDrop(); break; }       // lost the module
       float v = Counts2Value(cnts, &p.adc[j]);
       s.mon[j] = (s.mon[j] == -1) ? v : FILTER * v + (1 - FILTER) * s.mon[j];
     }

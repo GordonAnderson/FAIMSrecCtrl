@@ -20,7 +20,7 @@
 //    Scan.cpp          CV toggle / ramp, trigger in/out
 //    Protection.cpp    power limits, module faults
 //    Scripts.cpp       GAACE_Script runtime + syscalls
-//    I2Cbus.cpp        bus clock, I2CSCAN / I2CRD / I2CWR bring-up commands
+//    I2Cbus.cpp        bus clock, stuck-bus recovery, I2CSCAN / I2CRD / I2CWR
 //
 //  Open hardware/scaling items are listed in README.md; search for VERIFY and
 //  TODO( in the sources.
@@ -288,6 +288,7 @@ static void modeButton(void)
 
 void Update(void)
 {
+  i2cService();                    // stuck-bus recovery, before any transfer this tick
   enableSeqTick();
   modeButton();
   modulesUpdate();
@@ -335,6 +336,7 @@ void setup()
 
   // I2C: controller AD5593R + hub + modules
   i2cInit();                                 // saved clock: 100 kHz default, 400 once verified
+  if (!i2cSDA() || !i2cSCL()) i2cRecover();  // a module left the bus stuck across a controller reset
   hubInit();
   ctrlAddrCheck();                           // must pass before any module or IC11 access
   cvBiasInit();

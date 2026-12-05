@@ -28,6 +28,85 @@ void i2cInit(void)
 bool i2cSDA(void) { return *portInputRegister(SDA0) & digitalPinToBitMask(SDA0); }
 bool i2cSCL(void) { return *portInputRegister(SCL0) & digitalPinToBitMask(SCL0); }
 
+// ── Stuck-bus recovery ──────────────────────────────────────────────────────
+//  A module that browns out or is unplugged mid-transfer can be left driving
+//  SDA low. The Teensy Wire library clocks SCL when it finds the bus busy, but
+//  only after a 16 mS wait on every transfer and without a STOP. Here: take
+//  the pins as GPIO (keeping the 22k pull-ups Wire uses), clock SCL until the
+//  slave releases SDA (at most 9), send a STOP, then reset LPI2C and the hub
+//  selection. Run on demand (I2CRESET), when a configured module drops out,
+//  and when either line is found low while the bus should be idle; at most
+//  once a second.
+static uint16_t nDrops = 0, nRecover = 0;
+static bool     lastRecoverOK = true;
+static bool     dropPending = false;
+
+static void pinGPIO(uint8_t pin)
+{
+  digitalWrite(pin, HIGH);                 // released before the pin is switched
+  pinMode(pin, OUTPUT_OPENDRAIN);
+  *portControlRegister(pin) |= IOMUXC_PAD_PKE | IOMUXC_PAD_PUE | IOMUXC_PAD_PUS(3);
+}
+
+bool i2cRecover(void)
+{
+  pinGPIO(SCL0);
+  pinGPIO(SDA0);
+  delayMicroseconds(10);
+  for (int i = 0; (i < 9) && !digitalRead(SDA0); i++)
+  {
+    digitalWrite(SCL0, LOW);  delayMicroseconds(5);
+    digitalWrite(SCL0, HIGH); delayMicroseconds(5);
+  }
+  // STOP: SDA rises while SCL is high
+  digitalWrite(SCL0, LOW);  delayMicroseconds(5);
+  digitalWrite(SDA0, LOW);  delayMicroseconds(5);
+  digitalWrite(SCL0, HIGH); delayMicroseconds(5);
+  digitalWrite(SDA0, HIGH); delayMicroseconds(5);
+  lastRecoverOK = digitalRead(SDA0) && digitalRead(SCL0);
+  Wire.begin();                            // resets LPI2C and re-muxes the pins
+  i2cApplyClock();
+  hubInit();                               // hub may have reset: forget the selected channel
+  if (nRecover < 0xFFFF) nRecover++;
+  return lastRecoverOK;
+}
+
+void i2cNoteDrop(void)
+{
+  if (nDrops < 0xFFFF) nDrops++;
+  dropPending = true;
+}
+
+// Called from Update() between transfers, when the bus should be idle.
+void i2cService(void)
+{
+  static uint32_t tLast = 0;
+  bool stuck = !i2cSDA() || !i2cSCL();
+  if (!(stuck || dropPending) || (millis() - tLast < 1000)) return;
+  tLast = millis();
+  dropPending = false;
+  i2cRecover();
+}
+
+static void resetCmd(void)
+{
+  bool ok = i2cRecover();
+  cp.sendACK(false);
+  cp.println(ok ? "OK" : "FAILED, a line is still held low");
+}
+
+// GI2CSTAT — kHz,SDA,SCL,module drops,recoveries,last recovery OK
+static void statCmd(void)
+{
+  cp.sendACK(false);
+  cp.print((int)(busHz() / 1000)); cp.print(",");
+  cp.print((int)i2cSDA());         cp.print(",");
+  cp.print((int)i2cSCL());         cp.print(",");
+  cp.print((int)nDrops);           cp.print(",");
+  cp.print((int)nRecover);         cp.print(",");
+  cp.println(lastRecoverOK ? "OK" : "FAILED");
+}
+
 static bool probe(uint8_t a)
 {
   Wire.beginTransmission(a);
@@ -149,6 +228,8 @@ static Command i2cCmds[] =
   {"I2CWR",   CMDfunction, 3, (void *)i2cWrite, NULL, "Write 16-bit word (hex): addr,ptr,val  (system off; ptr 09 refused)"},
   {"SI2CCLK", CMDfunction, 1, (void *)setClk,   NULL, "Set I2C bus clock, kHz: 100 or 400 (SAVE to keep)"},
   {"GI2CCLK", CMDfunction, 0, (void *)getClk,   NULL, "Get I2C bus clock, kHz"},
+  {"I2CRESET",CMDfunction, 0, (void *)resetCmd, NULL, "Recover a stuck I2C bus: 9 clocks, STOP, reset controller"},
+  {"GI2CSTAT",CMDfunction, 0, (void *)statCmd,  NULL, "I2C status: kHz,SDA,SCL,module drops,recoveries,last recovery"},
   {NULL}
 };
 static CommandList i2cList = {i2cCmds, NULL};
