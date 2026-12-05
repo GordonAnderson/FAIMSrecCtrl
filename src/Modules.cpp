@@ -8,6 +8,7 @@
 #include <Errors.h>
 #include <string.h>
 #include <stddef.h>
+#include <math.h>
 
 extern commandProcessor cp;
 
@@ -497,6 +498,70 @@ static void gPSLIM(void)
 static void sPSIMS(void) { setPortFloat(MOD_PS, offsetof(PortConfig, ImonScale), 0.01f, 10000); }
 static void gPSIMS(void) { getPortFloat(MOD_PS, offsetof(PortConfig, ImonScale)); }
 
+// ── PS calibration ──────────────────────────────────────────────────────────
+//  Voltage, two points, meter on the PS module HV output, system enabled:
+//    1. set the supply near one end (SDRVV on its driver, or SPSV if it is
+//       not on a driver), read the meter, send CALPSV,port,1,<meter V>
+//    2. set it near the other end, send CALPSV,port,2,<meter V>
+//    Point 2 fits the V-ctrl DAC and the V-monitor ADC from the same two
+//    readings (DAC counts actually written, averaged ADC counts) and applies
+//    them. The two points must be at least 50 V apart.
+//  Current, two points, meter on the UltraVolt Iout monitor (pin 3):
+//    change the load with SFREQ (supply current ~ C*V*f), read the monitor
+//    voltage, send CALPSI,port,1|2,<monitor V>. The firmware converts it with
+//    the supply's mA/V scale (SPSIMS, 52 mA/V for the 2C24-P125) and fits the
+//    I-monitor ADC. Point 1 may be taken with the system off (0 V, 0 mA).
+//    The two points must be at least 2 mA apart.
+//  SAVE to keep the results. Points are held in RAM only.
+struct PsCalPoint { bool valid; float x; int dac; int adc; };
+static PsCalPoint psVcal[HUB_CHANNELS], psIcal[HUB_CHANNELS];
+
+static void calPSV(void)
+{
+  int port, pt; float meas;
+  if (!getPortOfType(&port, MOD_PS)) return;
+  PortConfig &p = data.Port[port];
+  if (!cp.getValue(&pt, 1, 2) || !cp.getValue(&meas, 0, p.Vmax * 1.1f)) { cp.sendNAK(ERR_BADARG); return; }
+  if (!portState[port].initialized || !data.Enable) { cp.sendNAK(ERR_BADARG); return; }
+  int dcnt = psDacCounts(port);
+  int acnt = modReadADC(port, p.adc[0].Chan, 64);
+  hubSelect(-1);
+  if (dcnt < 0 || acnt < 0) { cp.sendNAK(ERR_BADARG); return; }
+  PsCalPoint &c = psVcal[port];
+  if (pt == 1) { c = {true, meas, dcnt, acnt}; cp.sendACK(); return; }
+  if (!c.valid || fabsf(meas - c.x) < 50.0f || dcnt == c.dac || acnt == c.adc) { cp.sendNAK(ERR_BADARG); return; }
+  float dm = (float)(dcnt - c.dac) / (meas - c.x);
+  float am = (float)(acnt - c.adc) / (meas - c.x);
+  p.dac[0].m = dm; p.dac[0].b = (float)c.dac - dm * c.x;
+  p.adc[0].m = am; p.adc[0].b = (float)c.adc - am * c.x;
+  c.valid = false;
+  portState[port].mon[0] = -1;                 // restart the monitor filter
+  modulesApplySetpoints(true);                 // re-apply the setpoint with the new cal
+  hubSelect(-1);
+  cp.sendACK();
+}
+
+static void calPSI(void)
+{
+  int port, pt; float vmon;
+  if (!getPortOfType(&port, MOD_PS)) return;
+  PortConfig &p = data.Port[port];
+  if (!cp.getValue(&pt, 1, 2) || !cp.getValue(&vmon, 0, 10)) { cp.sendNAK(ERR_BADARG); return; }
+  if (!portState[port].initialized) { cp.sendNAK(ERR_BADARG); return; }
+  float ma = vmon * p.ImonScale;
+  int acnt = modReadADC(port, p.adc[1].Chan, 64);
+  hubSelect(-1);
+  if (acnt < 0) { cp.sendNAK(ERR_BADARG); return; }
+  PsCalPoint &c = psIcal[port];
+  if (pt == 1) { c = {true, ma, 0, acnt}; cp.sendACK(); return; }
+  if (!c.valid || fabsf(ma - c.x) < 2.0f || acnt == c.adc) { cp.sendNAK(ERR_BADARG); return; }
+  float am = (float)(acnt - c.adc) / (ma - c.x);
+  p.adc[1].m = am; p.adc[1].b = (float)c.adc - am * c.x;
+  c.valid = false;
+  portState[port].mon[1] = -1;
+  cp.sendACK();
+}
+
 // SPCAL,port,D|A,index(0-1),m,b — set a port DAC/ADC calibration
 static void setPortCal(void)
 {
@@ -504,8 +569,9 @@ static void setPortCal(void)
   if (!getPort(&port)) return;
   if (!cp.getValue(&k, "D,A") || !cp.getValue(&idx, 0, 1) || !cp.getValue(&m) || !cp.getValue(&b))
   { cp.sendNAK(ERR_BADARG); return; }
-  if (k[0] == 'D') { data.Port[port].dac[idx].m = m; data.Port[port].dac[idx].b = b; }
-  else             { data.Port[port].adc[idx].m = m; data.Port[port].adc[idx].b = b; }
+  if (m == 0) { cp.sendNAK(ERR_BADARG); return; }
+  if (k[0] == 'D') { data.Port[port].dac[idx].m = m; data.Port[port].dac[idx].b = b; modulesApplySetpoints(true); hubSelect(-1); }
+  else             { data.Port[port].adc[idx].m = m; data.Port[port].adc[idx].b = b; portState[port].mon[idx] = -1; }
   cp.sendACK();
 }
 
@@ -612,6 +678,8 @@ static Command modCmds[] =
   {"GFETFL", CMDfunction,  1, (void *)gFETFL,      NULL, "FET minimum flow: port"},
   {"GFETT",  CMDfunction,  1, (void *)gFETT,       NULL, "FET heatsink temperature: port"},
   {"GFETF",  CMDfunction,  1, (void *)gFETF,       NULL, "FET flow: port"},
+  {"CALPSV", CMDfunction,  3, (void *)calPSV,      NULL, "PS voltage cal point: port,1|2,meter V (enabled)"},
+  {"CALPSI", CMDfunction,  3, (void *)calPSI,      NULL, "PS current cal point: port,1|2,Iout monitor V (load set with SFREQ)"},
   {"SPCAL",  CMDfunction,  5, (void *)setPortCal,  NULL, "Set port cal: port,D|A,index,m,b"},
   {"GPCAL",  CMDfunction,  3, (void *)getPortCal,  NULL, "Get port cal: port,D|A,index"},
   {NULL}
