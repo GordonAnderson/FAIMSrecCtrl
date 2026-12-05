@@ -20,6 +20,7 @@
 //    Scan.cpp          CV toggle / ramp, trigger in/out
 //    Protection.cpp    power limits, module faults
 //    Scripts.cpp       GAACE_Script runtime + syscalls
+//    I2Cbus.cpp        bus clock, I2CSCAN / I2CRD / I2CWR bring-up commands
 //
 //  Open hardware/scaling items are listed in README.md; search for VERIFY and
 //  TODO( in the sources.
@@ -31,6 +32,7 @@
 #include "FAIMSrecCtrl.h"
 #include "Hub.h"
 #include "Modules.h"
+#include "I2Cbus.h"
 
 #include <Arduino.h>
 #include <Wire.h>
@@ -89,6 +91,7 @@ Data Rev_1_data =
   {BIASSET, 120.90, 32644.00},
   {BIASMON, 119.19, 32644.00},
   DEF_CTRL_ADDR,          // CtrlAddr (0x11 as built)
+  I2C_KHZ_DEFAULT,        // I2CkHz
   {},                     // Port[] — filled by defaultPortConfig()
   SIGNATURE
 };
@@ -325,13 +328,13 @@ void setup()
   cp.registerStream(&Serial);
   cp.registerCommands(&cmdList);
   cp.registerCommands(moduleCmdList());
+  cp.registerCommands(i2cCmdList());
   cp.registerCommands(tcmds.threadCmdList());
   cp.registerCommands(dbg.debugCommands());
   dbg.registerDebugFunction(Debug);
 
   // I2C: controller AD5593R + hub + modules
-  Wire.begin();
-  Wire.setClock(400000);                     // VERIFY through ISO1540 / PCA9615 / hub
+  i2cInit();                                 // saved clock: 100 kHz default, 400 once verified
   hubInit();
   ctrlAddrCheck();                           // must pass before any module or IC11 access
   cvBiasInit();
@@ -383,6 +386,7 @@ void RestoreSettings(void)
   if ((td.Signature != SIGNATURE) || (td.Size != sizeof(Data))) { cp.sendNAK(ERR_NOSDCARD); return; }
   systemEnable(false);
   data = td;
+  i2cApplyClock();
   modulesInit();
   cp.sendACK();
 }

@@ -22,7 +22,7 @@
 #include <Arduino.h>
 #include <Devices.h>
 
-#define SIGNATURE  0xAA55A5AB     // Change when the Data layout changes
+#define SIGNATURE  0xAA55A5AC     // Change when the Data layout changes
 
 #ifndef HUB_CHANNELS
 #define HUB_CHANNELS 8
@@ -182,6 +182,7 @@ typedef struct
   ADCchan       BIASmon;
   // Module bus
   uint8_t       CtrlAddr;       // Controller IC11 address (0x11 as built; 0x10 if R40->R41)
+  uint16_t      I2CkHz;         // Module bus clock, 100 or 400 kHz (SI2CCLK)
   PortConfig    Port[HUB_CHANNELS];
   unsigned int  Signature;
 } Data;
