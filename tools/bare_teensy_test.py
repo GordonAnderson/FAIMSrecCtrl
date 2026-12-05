@@ -186,7 +186,7 @@ def main():
     if args.manual:
         pause("Watch pin 1 (status LED, active low) and pin 11 (buzzer) on a scope or LEDs; the fault comes next")
     t.cmd("SFMENA,TRUE")
-    time.sleep(2.0)
+    time.sleep(2.0)                              # enable flashes, then the fault
     ok, v = t.cmd("GFAULT")
     check("T4.3", "fault latched for missing module", ok and "not responding" in v, v)
     ok, v = t.cmd("GFMENA")
@@ -206,7 +206,7 @@ def main():
     t.cmd("SFREQ,10000")
     t.cmd("SDUTY,33")
     t.cmd("SFMENA,TRUE")
-    time.sleep(1.0)
+    time.sleep(1.5)                              # ~0.9 s enable flash sequence
     ok, v = t.cmd("GFMENA")
     check("T5.1", "enable completes with no modules configured", ok and v == "TRUE", v)
     _, v = t.cmd("GFAULT")
@@ -224,7 +224,7 @@ def main():
             t.cmd(f"SFREQ,{freq}")
             t.cmd(f"SDUTY,{duty}")
             t.cmd("SFMENA,TRUE")
-            time.sleep(1.0)
+            time.sleep(1.5)
             ask(f"T5.{6 + i}", f"pin 23 waveform {freq} Hz {duty} %",
                 f"Scope pin 23: {freq} Hz, high for {duty} % of the period, 0-3.3 V, pin 22 high?")
             t.cmd("SFMENA,FALSE")

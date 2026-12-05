@@ -108,7 +108,9 @@ threadCommands   tcmds(&cp, &control);
 //  Enable flashes RF ON 3 times (non-blocking, run from Update()), then:
 //    waveform -> FET modules -> PS modules -> CV/Bias supplies
 //  Disable is immediate, in reverse order.
-static int enableSeq = 0;    // >0: flashes remaining (x2 half periods)
+#define FLASH_TICKS  6          // Update() ticks per flash half period (6 x 25 mS = 150 mS)
+#define FLASH_HALVES 6          // 3 flashes: on/off x 3, ~0.9 s before outputs come on
+static int enableSeq = 0;    // >0: Update() ticks left in the enable flash sequence
 
 static void outputsOn(void)
 {
@@ -128,7 +130,7 @@ void systemEnable(bool ena)
   if (ena)
   {
     if (faultLatched || data.Enable || enableSeq) return;
-    enableSeq = 6;             // 3 flashes, handled in Update()
+    enableSeq = FLASH_HALVES * FLASH_TICKS;   // 3 flashes, handled in Update()
     return;
   }
   enableSeq = 0;
@@ -145,7 +147,8 @@ void systemEnable(bool ena)
 static void enableSeqTick(void)
 {
   if (!enableSeq) return;
-  digitalWrite(RFONLED, (enableSeq & 1) ? HIGH : LOW);
+  int half = (enableSeq - 1) / FLASH_TICKS;  // FLASH_HALVES-1 .. 0; odd = LED on
+  digitalWrite(RFONLED, (half & 1) ? LOW : HIGH);
   if (--enableSeq == 0)
   {
     data.Enable = true;
