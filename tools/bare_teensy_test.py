@@ -52,7 +52,7 @@ class Teensy:
     def open(self):
         for _ in range(40):                      # up to 20 s for USB to come back
             try:
-                self.s = serial.Serial(self.port, 115200, timeout=0.05)
+                self.s = serial.Serial(self.port, 115200, timeout=0.005)
                 time.sleep(0.3)
                 self.s.reset_input_buffer()
                 return
@@ -69,7 +69,7 @@ class Teensy:
         self.s.write((line + "\n").encode())
         buf, t_last, t0 = "", time.time(), time.time()
         while time.time() - t0 < limit:
-            b = self.s.read(256).decode(errors="replace")
+            b = self.s.read(max(1, self.s.in_waiting)).decode(errors="replace")  # returns as soon as bytes arrive
             if b:
                 buf += b
                 t_last = time.time()
