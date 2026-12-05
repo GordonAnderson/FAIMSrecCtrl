@@ -14,8 +14,8 @@
 //
 //  FET module (FETswitchModuleR1.0)
 //    I/O0  DAC  Over-temperature threshold (TL331 comparator, hardware trip)
-//    I/O1  ADC  Heatsink RTD temperature
-//    I/O2  ADC  Flow sensor
+//    I/O1  ADC  Heatsink PT1000 (1k pull-up to 3.3 V, J5)
+//    I/O2  ADC  Coolant flow input (1k pull-up to 3.3 V, J6)
 //    I/O3  DO   Gate drive ENABLE, 1 = enabled
 //    I/O4  DO   RJ45 status LED, 0 = on — VERIFY polarity
 // =============================================================================
@@ -63,5 +63,6 @@ float driverCurrent(int8_t fet);      // mA
 float driverPower(int8_t fet);        // W
 int   driverSupplies(int8_t fet);
 void  driverPeaks(int8_t fet, float *pos, float *neg);
+bool  fetFlowOK(int8_t fet);
 
 CommandList *moduleCmdList(void);

@@ -22,7 +22,7 @@
 #include <Arduino.h>
 #include <Devices.h>
 
-#define SIGNATURE  0xAA55A5AA     // Change when the Data layout changes
+#define SIGNATURE  0xAA55A5AB     // Change when the Data layout changes
 
 #ifndef HUB_CHANNELS
 #define HUB_CHANNELS 8
@@ -86,6 +86,28 @@
 #define PS_IMON_MAV  52.0f    // Iout monitor scale, mA per volt (datasheet)
 #define FILTER       0.1f
 
+// ── FET module heatsink RTD and coolant flow input ──────────────────────────
+//  RTD (J5): PT1000 from the module 3.3 V through R9 (1k), read on AD5593R
+//  I/O1; TL331 compares it with the I/O0 DAC and cuts the gate drive (not
+//  latched, not visible to the firmware). Linear PT1000 math, no calibration.
+#define RTD_PULLUP   1000.0f  // R9, ohms
+#define RTD_VSUPPLY  3.3f     // module 3.3 V (LT1129)
+#define RTD_R0       1000.0f  // PT1000 at 0 C
+#define RTD_ALPHA    0.00385f // per C
+#define ADC_VREF     2.5f     // AD5593R ADC / DAC full scale, V
+#define RTD_V_OPEN   2.45f    // ADC near full scale: RTD open (2.45 V = ~490 C)
+#define RTD_V_SHORT  0.5f     // well below 0 C: RTD shorted
+#define HWTRIP_MARGIN 5.0f    // hardware trip must be at least this far above the software limit, C
+//  Flow (J6): 1k pull-up to 3.3 V, 0.1 uF to ground, I/O2. Two-pin input: a
+//  flow switch or a passive/2-wire analog sensor (not a powered pulse sensor).
+#define FLOW_OFF     0        // not checked (air cooling)
+#define FLOW_CLOSED  1        // switch closed = coolant flowing
+#define FLOW_OPEN    2        // switch open = coolant flowing
+#define FLOW_ANALOG  3        // analog value (adc[1] cal) must be >= FlowMin
+#define FLOW_SW_LOW  1.0f     // switch input below this = closed, V
+#define FLOW_SW_HIGH 2.0f     // switch input above this = open, V
+#define FLOW_FAULT_TICKS 20   // no flow for this many 25 mS ticks (0.5 s) = fault
+
 // ── CV / Bias output modes ──────────────────────────────────────────────────
 #define CV_SE     0     // single-ended: CV amp = CV, Bias amp = Bias
 #define CV_DIFF   1     // differential: CV amp = Bias + CV/2, Bias amp = Bias - CV/2
@@ -114,8 +136,8 @@ typedef struct
   char        Name[12];       // e.g. "HV+", "HV-", "FET1"
   float       Vset;           // PS: manual setpoint when not assigned to a driver, V
   float       Pmax;           // PS: supply power limit, W.  FET: driver power limit, W
-  float       TempLimit;      // FET: heatsink over-temperature trip, C
-  float       FlowMin;        // FET: minimum flow, sensor units
+  float       TempLimit;      // FET: heatsink software trip (system shut down), C
+  float       FlowMin;        // FET: minimum flow in FLOW_ANALOG mode, sensor units
   DACchan     dac[2];
   ADCchan     adc[2];
   int8_t      Driver;         // PS: FET port this supply feeds, -1 = none (uses Vset)
@@ -126,6 +148,8 @@ typedef struct
   float       ImonScale;      // PS: Iout monitor scale, mA/V (used by CALPSI)
   float       Vpp;            // FET: driver peak-to-peak voltage, V
   float       LoadC;          // FET: driver load capacitance, pF
+  float       HwTrip;         // FET: hardware (comparator) heatsink trip, C
+  uint8_t     FlowMode;       // FET: FLOW_OFF / FLOW_CLOSED / FLOW_OPEN / FLOW_ANALOG
 } PortConfig;
 
 // ── Persistent data ──────────────────────────────────────────────────────────
@@ -167,7 +191,10 @@ typedef struct
 {
   bool   present;        // AD5593R answered on this hub channel
   bool   initialized;    // AD5593R configured for the port's module type
-  float  mon[2];         // Filtered monitor values: PS V, mA; FET temp, flow
+  float  mon[2];         // Filtered monitor values: PS V, mA; FET temp C, flow
+  float  flowV;          // FET: flow input voltage (unfiltered)
+  uint8_t rtdErr;        // FET: 0 ok, 1 open, 2 short
+  uint8_t flowBad;       // FET: consecutive ticks without flow
   bool   enabled;
   bool   fault;
 } PortState;

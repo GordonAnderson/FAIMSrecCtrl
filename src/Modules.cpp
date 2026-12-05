@@ -21,7 +21,9 @@ static bool modulesEnabled = false;
 //  gain = 0-5 V Vprog = 0-2000 V). The monitor scalings are placeholders
 //  (2000 V and 62 mA = ADC full scale) until CALPSV / CALPSI are run: the
 //  R19/R17 and R20/R18 dividers depend on the UltraVolt monitor levels.
-//  FET: RTD and flow sensor scaling still TODO(scaling).
+//  FET: heatsink PT1000 converted directly (no calibration); the hardware trip
+//  threshold DAC is computed from HwTrip the same way. Flow in FLOW_ANALOG
+//  mode uses adc[1] (default: volts at the input; set units with SPCAL).
 void defaultPortConfig(int8_t port, ModuleType type)
 {
   PortConfig &p = data.Port[port];
@@ -45,19 +47,52 @@ void defaultPortConfig(int8_t port, ModuleType type)
     case MOD_FET:
       snprintf(p.Name, sizeof(p.Name), "FET%d", port);
       p.TempLimit = 70;
+      p.HwTrip    = 80;
+      p.FlowMode  = FLOW_OFF;
       p.FlowMin   = 0;
       p.Driver    = -1;
       p.Vpp       = 0;
       p.Pmax      = PS_PMAX;
       p.LoadC     = 0;
       p.Invert    = false;
-      p.dac[0] = {FET_TTHRES, 65535.0f / 100.0f, 0};  // Temp threshold, placeholder 100C FS
-      p.adc[0] = {FET_TEMP,   65535.0f / 100.0f, 0};  // Heatsink temp, C
-      p.adc[1] = {FET_FLOW,   65535.0f / 100.0f, 0};  // Flow, placeholder units
+      p.dac[0] = {FET_TTHRES, 65536.0f / ADC_VREF, 0}; // threshold, counts per volt (set from HwTrip)
+      p.adc[0] = {FET_TEMP,   65536.0f / ADC_VREF, 0}; // RTD node, counts per volt (PT1000 math applied after)
+      p.adc[1] = {FET_FLOW,   65536.0f / ADC_VREF, 0}; // flow input; FLOW_ANALOG units = volts by default
       break;
     default:
       snprintf(p.Name, sizeof(p.Name), "-");
       break;
+  }
+}
+
+// ── PT1000 on the FET module ────────────────────────────────────────────────
+static float countsToVolts(int c) { return c * ADC_VREF / 65536.0f; }
+
+static float rtdTempFromVolts(float v)
+{
+  if (v >= RTD_VSUPPLY - 0.01f) v = RTD_VSUPPLY - 0.01f;
+  float r = RTD_PULLUP * v / (RTD_VSUPPLY - v);
+  return (r / RTD_R0 - 1.0f) / RTD_ALPHA;
+}
+
+static int rtdCountsFromTemp(float t)
+{
+  float r = RTD_R0 * (1.0f + RTD_ALPHA * t);
+  float v = RTD_VSUPPLY * r / (RTD_PULLUP + r);
+  int c = (int)(v / ADC_VREF * 65536.0f);
+  return c > 65535 ? 65535 : (c < 0 ? 0 : c);
+}
+
+bool fetFlowOK(int8_t fet)
+{
+  PortConfig &p = data.Port[fet];
+  PortState  &s = portState[fet];
+  switch (p.FlowMode)
+  {
+    case FLOW_CLOSED: return s.flowV < FLOW_SW_LOW;
+    case FLOW_OPEN:   return s.flowV > FLOW_SW_HIGH;
+    case FLOW_ANALOG: return s.mon[1] >= p.FlowMin;
+    default:          return true;
   }
 }
 
@@ -77,6 +112,7 @@ static bool configPort(int8_t port)
   }
   modWriteDO(port, 0);   // ad5593config already cleared the outputs; keep shadow in sync
   s.mon[0] = s.mon[1] = -1;
+  s.rtdErr = 0; s.flowBad = 0; s.flowV = 0;
   s.enabled = false;
   s.initialized = (err == 0);
   return s.initialized;
@@ -175,8 +211,8 @@ void modulesApplySetpoints(bool update)
     }
     else if (p.Type == MOD_FET)
     {
-      if (update || (p.TempLimit != lastA[i])) modWriteDAC(i, p.dac[0].Chan, Value2Counts(p.TempLimit, &p.dac[0]));
-      lastA[i] = p.TempLimit;
+      if (update || (p.HwTrip != lastA[i])) modWriteDAC(i, p.dac[0].Chan, rtdCountsFromTemp(p.HwTrip));
+      lastA[i] = p.HwTrip;
     }
   }
 }
@@ -211,6 +247,22 @@ void modulesUpdate(void)
     PortConfig &p = data.Port[i];
     if ((p.Type == MOD_NONE) || !portUsable(i)) continue;
     if (!s.initialized) { if (!configPort(i)) continue; }  // hot-plug / retry
+    if (p.Type == MOD_FET)
+    {
+      int tc = modReadADC(i, p.adc[0].Chan, 1);
+      int fc = (tc < 0) ? -1 : modReadADC(i, p.adc[1].Chan, 1);
+      if (tc < 0 || fc < 0) { s.initialized = false; continue; }    // lost the module
+      float tv = countsToVolts(tc);
+      s.rtdErr = tv > RTD_V_OPEN ? 1 : (tv < RTD_V_SHORT ? 2 : 0);
+      float t = rtdTempFromVolts(tv);
+      s.mon[0] = (s.mon[0] == -1) ? t : FILTER * t + (1 - FILTER) * s.mon[0];
+      s.flowV = countsToVolts(fc);
+      float f = Counts2Value(fc, &p.adc[1]);
+      s.mon[1] = (s.mon[1] == -1) ? f : FILTER * f + (1 - FILTER) * s.mon[1];
+      if (fetFlowOK(i)) s.flowBad = 0;
+      else if (s.flowBad < 255) s.flowBad++;
+      continue;
+    }
     for (int j = 0; j < 2; j++)
     {
       int cnts = modReadADC(i, p.adc[j].Chan, 1);   // single read; IIR below does the smoothing
@@ -242,8 +294,9 @@ bool modulesFault(char *why, int len)
     if (!s.initialized) { snprintf(why, len, "Port %d (%s) not responding", i, p.Name); return true; }
     if (p.Type == MOD_FET)
     {
+      if (s.rtdErr) { snprintf(why, len, "Port %d RTD %s", i, s.rtdErr == 1 ? "open" : "shorted"); return true; }
       if (s.mon[0] > p.TempLimit) { snprintf(why, len, "Port %d over temperature", i); return true; }
-      if ((p.FlowMin > 0) && (s.mon[1] < p.FlowMin)) { snprintf(why, len, "Port %d low flow", i); return true; }
+      if (p.FlowMode != FLOW_OFF && s.flowBad >= FLOW_FAULT_TICKS) { snprintf(why, len, "Port %d no coolant flow", i); return true; }
       if (driverPower(i) > p.Pmax) { snprintf(why, len, "Driver %d power limit", i); return true; }
     }
     else if (p.Type == MOD_PS)
@@ -381,9 +434,54 @@ static void gPSV(void)
 }
 static void gPSVM(void)  { getPortMon(MOD_PS, 0); }
 static void gPSIM(void)  { getPortMon(MOD_PS, 1); }
-static void sFETTL(void) { setPortFloat(MOD_FET, offsetof(PortConfig, TempLimit), 0, 100); }
+// SFETTL,port,C — software trip; must stay HWTRIP_MARGIN below the hardware trip
+static void sFETTL(void)
+{
+  int port; float t;
+  if (!getPortOfType(&port, MOD_FET)) return;
+  if (!cp.getValue(&t, 0, 150) || t > data.Port[port].HwTrip - HWTRIP_MARGIN) { cp.sendNAK(ERR_VALUERANGE); return; }
+  data.Port[port].TempLimit = t;
+  cp.sendACK();
+}
 static void gFETTL(void) { getPortFloat(MOD_FET, offsetof(PortConfig, TempLimit)); }
-static void sFETFL(void) { setPortFloat(MOD_FET, offsetof(PortConfig, FlowMin), 0, 1000); }
+// SFETHT,port,C — hardware comparator trip; must stay HWTRIP_MARGIN above the software trip
+static void sFETHT(void)
+{
+  int port; float t;
+  if (!getPortOfType(&port, MOD_FET)) return;
+  if (!cp.getValue(&t, 20, 150) || t < data.Port[port].TempLimit + HWTRIP_MARGIN) { cp.sendNAK(ERR_VALUERANGE); return; }
+  data.Port[port].HwTrip = t;
+  cp.sendACK();
+}
+static void gFETHT(void) { getPortFloat(MOD_FET, offsetof(PortConfig, HwTrip)); }
+// SFETFM,port,OFF|CLOSED|OPEN|ANALOG — coolant flow check mode
+static const char *flowModes[] = {"OFF", "CLOSED", "OPEN", "ANALOG"};
+static void sFETFM(void)
+{
+  int port; char *m;
+  if (!getPortOfType(&port, MOD_FET)) return;
+  if (!cp.getValue(&m, "OFF,CLOSED,OPEN,ANALOG")) { cp.sendNAK(ERR_BADARG); return; }
+  for (uint8_t k = 0; k < 4; k++) if (strcmp(m, flowModes[k]) == 0) data.Port[port].FlowMode = k;
+  portState[port].flowBad = 0;
+  cp.sendACK();
+}
+static void gFETFM(void)
+{
+  int port;
+  if (!getPortOfType(&port, MOD_FET)) return;
+  cp.sendACK(false);
+  cp.println(flowModes[data.Port[port].FlowMode & 3]);
+}
+// GFETFS,port — OK, NOFLOW or OFF
+static void gFETFS(void)
+{
+  int port;
+  if (!getPortOfType(&port, MOD_FET)) return;
+  cp.sendACK(false);
+  if (data.Port[port].FlowMode == FLOW_OFF) cp.println("OFF");
+  else cp.println(fetFlowOK(port) ? "OK" : "NOFLOW");
+}
+static void sFETFL(void) { setPortFloat(MOD_FET, offsetof(PortConfig, FlowMin), -1000, 1000); }
 static void gFETFL(void) { getPortFloat(MOD_FET, offsetof(PortConfig, FlowMin)); }
 static void gFETT(void)  { getPortMon(MOD_FET, 0); }
 static void gFETF(void)  { getPortMon(MOD_FET, 1); }
@@ -672,12 +770,17 @@ static Command modCmds[] =
   {"SDRVINV",CMDfunction,  2, (void *)sDRVINV,     NULL, "Driver FET module built inverting: fet,TRUE|FALSE"},
   {"GDRVINV",CMDfunction,  1, (void *)gDRVINV,     NULL, "Driver inverting: fet"},
   {"GDRV",   CMDfunction,  1, (void *)gDRV,        NULL, "Driver status: fet -> Vpp,+pk,-pk,W,mA,supplies"},
-  {"SFETTL", CMDfunction,  2, (void *)sFETTL,      NULL, "FET heatsink temperature limit: port,C"},
-  {"GFETTL", CMDfunction,  1, (void *)gFETTL,      NULL, "FET heatsink temperature limit: port"},
-  {"SFETFL", CMDfunction,  2, (void *)sFETFL,      NULL, "FET minimum flow (0 = not checked): port,value"},
-  {"GFETFL", CMDfunction,  1, (void *)gFETFL,      NULL, "FET minimum flow: port"},
-  {"GFETT",  CMDfunction,  1, (void *)gFETT,       NULL, "FET heatsink temperature: port"},
-  {"GFETF",  CMDfunction,  1, (void *)gFETF,       NULL, "FET flow: port"},
+  {"SFETTL", CMDfunction,  2, (void *)sFETTL,      NULL, "FET heatsink software trip (system off): port,C"},
+  {"GFETTL", CMDfunction,  1, (void *)gFETTL,      NULL, "FET heatsink software trip: port"},
+  {"SFETHT", CMDfunction,  2, (void *)sFETHT,      NULL, "FET heatsink hardware (comparator) trip, >= software trip + 5: port,C"},
+  {"GFETHT", CMDfunction,  1, (void *)gFETHT,      NULL, "FET heatsink hardware trip: port"},
+  {"SFETFM", CMDfunction,  2, (void *)sFETFM,      NULL, "FET coolant flow check: port,OFF|CLOSED|OPEN|ANALOG"},
+  {"GFETFM", CMDfunction,  1, (void *)gFETFM,      NULL, "FET coolant flow check mode: port"},
+  {"GFETFS", CMDfunction,  1, (void *)gFETFS,      NULL, "FET coolant flow status: port -> OK|NOFLOW|OFF"},
+  {"SFETFL", CMDfunction,  2, (void *)sFETFL,      NULL, "FET minimum flow, ANALOG mode: port,value"},
+  {"GFETFL", CMDfunction,  1, (void *)gFETFL,      NULL, "FET minimum flow, ANALOG mode: port"},
+  {"GFETT",  CMDfunction,  1, (void *)gFETT,       NULL, "FET heatsink temperature, C: port"},
+  {"GFETF",  CMDfunction,  1, (void *)gFETF,       NULL, "FET flow value (ANALOG units; volts by default): port"},
   {"CALPSV", CMDfunction,  3, (void *)calPSV,      NULL, "PS voltage cal point: port,1|2,meter V (enabled)"},
   {"CALPSI", CMDfunction,  3, (void *)calPSI,      NULL, "PS current cal point: port,1|2,Iout monitor V (load set with SFREQ)"},
   {"SPCAL",  CMDfunction,  5, (void *)setPortCal,  NULL, "Set port cal: port,D|A,index,m,b"},

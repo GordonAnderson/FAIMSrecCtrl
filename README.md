@@ -118,6 +118,44 @@ SPSTRIM,1,5
 The monitor scalings are placeholders until these are run. The setpoint
 scaling is exact by design: DAC 0–2.5 V × op-amp gain 2 = Vprog 0–5 V = 0–2000 V.
 
+## FET module cooling and protection
+
+Each FET module has a PT1000 on its heatsink (J5) and a coolant flow input
+(J6).
+- **Temperature:** read directly from the PT1000 divider (1k pull-up to
+  3.3 V, linear PT1000 math, no calibration). `GFETT` returns °C. An open or
+  shorted RTD faults the system.
+- **Two trips:**
+  - **Software** (`SFETTL`, default 70 °C) shuts the whole system down and
+    latches the fault.
+  - **Hardware** (`SFETHT`, default 80 °C) is the TL331 comparator on the
+    module, set from the firmware. It cuts that module's gate drive directly,
+    even if the controller has stopped.
+
+  The hardware trip has to be at least 5 °C above the software trip, so the
+  firmware normally shuts down first. The hardware trip doesn't latch and the
+  firmware can't see it.
+- **Flow** (`SFETFM`):
+  - `OFF`: air-cooled heatsink.
+  - `CLOSED`: a flow switch that closes when coolant flows.
+  - `OPEN`: a flow switch that opens when coolant flows.
+  - `ANALOG`: a 2-wire or passive sensor. The value (volts by default, scale
+    with `SPCAL,p,A,1,m,b`) must be at least `SFETFL`.
+
+  No flow for 0.5 s faults the system. `GFETFS` returns OK, NOFLOW or OFF.
+  J6 has only two pins, so a powered pulse (Hall turbine) flow sensor can't be
+  used without a hardware change.
+
+Water-cooled example, FET on port 2:
+```
+SFETFM,2,CLOSED
+SFETTL,2,60
+SFETHT,2,70
+GFETT,2
+GFETFS,2
+SAVE
+```
+
 ## CV / Bias modes
 
 - `SCVMODE,SE`: the CV amplifier outputs CV and the Bias amplifier outputs
@@ -166,8 +204,9 @@ New commands:
 | `SDRVPWR,f,W` / `SDRVLC,f,pF` / `SDRVINV,f,TRUE\|FALSE` | Driver power limit / load capacitance / inverted (with G versions) |
 | `GDRV,f` | Driver status: Vpp, +peak, -peak, W, mA, supplies |
 | `SCVMODE,SE\|DIFF` / `GCVMODE` | CV/Bias single-ended or differential |
-| `SFETTL,p,C` / `GFETT,p` | FET temperature limit / heatsink temperature |
-| `SFETFL,p,v` / `GFETF,p` | FET minimum flow / flow |
+| `SFETTL,p,C` / `SFETHT,p,C` / `GFETT,p` | FET software trip / hardware trip / heatsink temperature (°C) |
+| `SFETFM,p,OFF\|CLOSED\|OPEN\|ANALOG` / `GFETFS,p` | FET coolant flow check mode / status |
+| `SFETFL,p,v` / `GFETF,p` | FET minimum flow (ANALOG) / flow value |
 | `SPCAL,p,D\|A,i,m,b` / `GPCAL,p,D\|A,i` | Per-port DAC/ADC calibration |
 | `CALCV,1\|2,V` / `CALBIAS,1\|2,V` | Two-point CV / Bias calibration (setpoint and monitor) from a meter reading |
 | `SCBCAL,CV\|BIAS,D\|A,m,b` / `GCBCAL,CV\|BIAS,D\|A` | CV / Bias DAC or ADC calibration, set / read directly |
@@ -182,8 +221,10 @@ New commands:
 2. **PS monitors.** Run `CALPSV`/`CALPSI` on each supply; the monitor
    scalings are placeholders until then. Confirm that PS I/O2 is the voltage
    monitor and I/O3 the current monitor, not the reverse.
-3. **FET scaling.** I need the RTD type, temperature-threshold scaling and
-   flow sensor part.
+3. **FET sensors.** Assumes a PT1000 on J5, which suits the 1k pull-up. The
+   TL331 trip has no hysteresis, so near the threshold the gate drive may
+   chatter. A hysteresis resistor and routing TEMPOK to a spare AD5593R I/O
+   (I/O5-7) would be good respin items.
 4. **Peak polarity.** `GDRV` assumes the high level lasts for Duty % of the
    period (+peak = Vpp × (1 − D)). Confirm on a scope, including on an
    inverted driver.
