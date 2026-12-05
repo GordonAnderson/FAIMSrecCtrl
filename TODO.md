@@ -74,6 +74,10 @@ Notes for interpreting results:
 two fixes below. Build: FLASH code 96056 / data 49336, RAM1 free 366720,
 RAM2 free 511872; no warnings.
 
+Re-run 2026-12-05 at d30b9da (after the RESCAN and enable-flash changes):
+same result, 29 passed, 0 failed, 4 skipped; T1.3 25.4 mS. Build: FLASH code
+96120 / data 49336, no warnings.
+
 ```
 PASS  T1.1  GVER answers with FAIMSrecCtrl  (FAIMSrecCtrl, version 0.1 Dec 3, 2026)
 PASS  T1.2  unknown command NAKs
