@@ -2,8 +2,9 @@
 
 Controller firmware for the modular FAIMS rectangular waveform generator:
 one FAIMSrecCtrlR1.0 controller (Teensy 4.0) plus N PSmoduleR1.0 and N
-FETswitchModuleR1.0 modules connected through an I2C hub
-([docs/Hub_Design.md](docs/Hub_Design.md)).
+FETswitchModuleR1.0 modules on the RJ45 module bus, made addressable by
+per-cable I2C address translators
+([docs/Translator_Design.md](docs/Translator_Design.md)).
 
 Built on GAACE_Core (Template layout) and GAACE_Script. Reference designs:
 `Arduino/FAIMSrect/FAIMSrect4.x` and the *FAIMS Rectangular 4.0* manual.
@@ -15,13 +16,10 @@ pio run                 # build
 pio run -t upload       # upload (teensy-cli)
 ```
 
-Status: compiled and linked for Teensy 4.0 (arm-none-eabi-gcc 13, current
-Teensy cores) outside PlatformIO. **Not yet built under PlatformIO and not run
-on hardware.**
-
-Note: GAACE_Core's `commandProcessor.h` includes `"ringBuffer.h"`, but the file
-is `RingBuffer.h`. That's fine on macOS (case-insensitive) but fails on Linux
-and CI. Worth fixing in GAACE_Core.
+Status: builds under PlatformIO and with arm-none-eabi-gcc 13 against the
+current Teensy cores. **Not yet run on hardware.** Bring-up steps:
+[docs/Bringup.md](docs/Bringup.md). Open work: [TODO.md](TODO.md). Picking
+the project up elsewhere: [HANDOFF.md](HANDOFF.md).
 
 ## Files
 
@@ -36,6 +34,8 @@ and CI. Worth fixing in GAACE_Core.
 | `src/Scan.cpp` | CV toggle / ramp, Trig In/Out |
 | `src/Protection.cpp` | Power limits, module faults, buzzer/status LED |
 | `src/Scripts.cpp` | GAACE_Script runtime and read-only syscalls |
+| `include/I2Cbus.h`, `src/I2Cbus.cpp` | Bus clock, stuck-bus recovery, `I2CSCAN` / `I2CRD` / `I2CWR` |
+| `tools/bare_teensy_test.py` | Bench checks on a bare Teensy 4.0 (pyserial) |
 
 ## Module bus
 
@@ -211,27 +211,13 @@ New commands:
 | `CALCV,1\|2,V` / `CALBIAS,1\|2,V` | Two-point CV / Bias calibration (setpoint and monitor) from a meter reading |
 | `SCBCAL,CV\|BIAS,D\|A,m,b` / `GCBCAL,CV\|BIAS,D\|A` | CV / Bias DAC or ADC calibration, set / read directly |
 | `GFAULT` / `CLRFAULT` | Latched fault reason / clear |
+| `I2CSCAN` | Every address that answers, with its role, plus SDA/SCL levels |
+| `I2CRD,addr,ptr` / `I2CWR,addr,ptr,val` | Raw 16-bit register read / write, hex (write: system off, GPIO output register refused) |
+| `SI2CCLK,100\|400` / `GI2CCLK` | Module bus clock, kHz (default 100) |
+| `I2CRESET` / `GI2CSTAT` | Stuck-bus recovery now / kHz, SDA, SCL, module drops, recoveries, last result |
 | `?MAXPWR` | Total power limit |
 
-## Open items (search the sources for `VERIFY` and `TODO(`)
+## Open items
 
-1. **Module bus hardware.** Build the translator boards
-   (docs/Translator_Design.md). Confirm the strap resistors on the built
-   boards (R3/R4 on the modules, R40/R41 on the controller).
-2. **PS monitors.** Run `CALPSV`/`CALPSI` on each supply; the monitor
-   scalings are placeholders until then. Confirm that PS I/O2 is the voltage
-   monitor and I/O3 the current monitor, not the reverse.
-3. **FET sensors.** Assumes a PT1000 on J5, which suits the 1k pull-up. The
-   TL331 trip has no hysteresis, so near the threshold the gate drive may
-   chatter. A hysteresis resistor and routing TEMPOK to a spare AD5593R I/O
-   (I/O5-7) would be good respin items.
-4. **Peak polarity.** `GDRV` assumes the high level lasts for Duty % of the
-   period (+peak = Vpp × (1 − D)). Confirm on a scope, including on an
-   inverted driver.
-5. **Waveform polarity** through the M-LVDS path (`WAVEFORM_INVERT`).
-6. **RJ45 status LED polarity**, assumed active low.
-7. **Enable sequencing** (waveform, then FET, then PS, then CV/Bias) and when
-   to switch the aux 24 V outputs (pins 7/8).
-8. **External Pulse In mode** (pin 4) and the D2 digital line purpose.
-9. **I2C at 400 kHz** through ISO1540, PCA9615 and the hub.
-10. **Script slot persistence** (reuse USBrepeater's LittleFS_Program code).
+All open work, including every `VERIFY` in the sources, is in
+[TODO.md](TODO.md).

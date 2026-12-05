@@ -22,8 +22,8 @@
 //    Scripts.cpp       GAACE_Script runtime + syscalls
 //    I2Cbus.cpp        bus clock, stuck-bus recovery, I2CSCAN / I2CRD / I2CWR
 //
-//  Open hardware/scaling items are listed in README.md; search for VERIFY and
-//  TODO( in the sources.
+//  Open hardware/scaling items are listed in TODO.md; search for VERIFY in
+//  the sources.
 // =============================================================================
 
 #define AppName     "FAIMSrecCtrl"
