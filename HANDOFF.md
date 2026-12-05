@@ -81,7 +81,8 @@ Claude session. Read this, then [TODO.md](TODO.md) (open work) and
 
 ## Working with Claude on this
 
-In a new session, point Claude at this file and TODO.md first. Earlier
+In a new session, point Claude at this file and TODO.md first (Claude Code
+reads CLAUDE.md, which says the same, automatically). Earlier
 sessions edited the repo through the desktop app's connected folders
 (`GAACE_Local/Products/MIPS/platformIO`, `.../FAIMSrecModules`,
 `.../MIPS/Doc`, `.../MIPS/Arduino`), built outside PlatformIO with

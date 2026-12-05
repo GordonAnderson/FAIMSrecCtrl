@@ -33,14 +33,11 @@ AD5593R configuration readback values after a successful init (`I2CRD,addr,7n`):
 
 ## Stage 0 — Bare Teensy 4.0
 
-Run `python3 tools/bare_teensy_test.py /dev/cu.usbmodemXXXX` (needs
-`pip install pyserial`). It checks:
-- the command processor;
-- the I2C commands with nothing attached;
-- stuck-bus recovery (asks for a jumper from pin 18 to GND);
-- settings surviving a power cycle;
-- the missing-module fault;
-- the waveform on pin 23 at 1, 10 and 100 kHz (asks you to confirm on a scope).
+Procedure, check list and results are in [TODO.md](../TODO.md) ("Bare
+Teensy 4.0 test"). In short: `python3 tools/bare_teensy_test.py` runs the
+automatic checks (command processor, I2C commands with nothing attached,
+save/restore, the missing-module fault, enable limits); `--manual` adds the
+power cycle, the pin 18 → GND stuck-bus jumper and the pin 23 scope checks.
 
 The first boot of a build with a new `SIGNATURE` resets all settings.
 
@@ -66,7 +63,7 @@ The first boot of a build with a new `SIGNATURE` resets all settings.
 3. Remove JP5: `I2CSCAN` shows `0x19 FET1 address ... no port assigned`, and
    0x11 is IC11 alone again. A PS module on J15 with JP6 fitted shows `0x1B`.
 4. Assign the port (Translator_Design.md §7), `RESCAN`, `GMODS` shows
-   present 1, ready 1. Check its config registers with `I2CRD`.
+   present TRUE, ready TRUE. Check its config registers with `I2CRD`.
 5. Unplug the module cable while running: `GI2CSTAT` drops goes up by 1, a
    recovery runs, `GMODS` shows the port not ready, and enabling faults with
    `not responding`. Plug back in: the port comes back by itself within a
