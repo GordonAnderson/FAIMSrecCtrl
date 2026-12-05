@@ -24,7 +24,7 @@
 
 void i2cInit(void);               // Wire.begin + saved clock
 void i2cApplyClock(void);
-bool i2cSDA(void);                // line levels (readable while Wire owns the pins)
+bool i2cSDA(void);                // line levels (briefly re-muxes the pin; call between transfers)
 bool i2cSCL(void);
 bool i2cRecover(void);            // 9 SCL clocks + STOP + LPI2C reset; true if both lines high
 void i2cNoteDrop(void);           // a configured module stopped answering

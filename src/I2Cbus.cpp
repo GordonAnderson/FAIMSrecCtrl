@@ -23,10 +23,27 @@ void i2cInit(void)
   i2cApplyClock();
 }
 
-// The Teensy 4 I2C pin mux sets SION, so the pad level can be read through the
-// GPIO input register while LPI2C owns the pin.
-bool i2cSDA(void) { return *portInputRegister(SDA0) & digitalPinToBitMask(SDA0); }
-bool i2cSCL(void) { return *portInputRegister(SCL0) & digitalPinToBitMask(SCL0); }
+// Line levels. The GPIO input register reads 0 while the pin is muxed to LPI2C,
+// even with SION set (measured on a bare Teensy 4.0), so switch the pin to GPIO
+// input for the read and put Wire's mux back. The pad settings (Wire's 22k
+// pull-ups, open drain) are untouched, so the line is never driven. Call only
+// between transfers; LPI2C is not disturbed (bench: MSR unchanged, no busy-bus
+// wait on the next transfer).
+static bool lineLevel(uint8_t pin)
+{
+  volatile uint32_t *mux = portConfigRegister(pin);
+  uint32_t saved = *mux;
+  *portModeRegister(pin) &= ~digitalPinToBitMask(pin);   // GPIO direction: input
+  *mux = 5 | 0x10;                                        // ALT5 = GPIO, SION
+  asm volatile("dsb");
+  delayNanoseconds(100);
+  bool v = *portInputRegister(pin) & digitalPinToBitMask(pin);
+  *mux = saved;
+  return v;
+}
+
+bool i2cSDA(void) { return lineLevel(SDA0); }
+bool i2cSCL(void) { return lineLevel(SCL0); }
 
 // ── Stuck-bus recovery ──────────────────────────────────────────────────────
 //  A module that browns out or is unplugged mid-transfer can be left driving
