@@ -224,7 +224,7 @@ static void getClk(void)
 static Command i2cCmds[] =
 {
   {"I2CSCAN", CMDfunction, 0, (void *)i2cScan,  NULL, "List I2C addresses that answer, with their role"},
-  {"I2CRD",   CMDfunction, 2, (void *)i2cRead,  NULL, "Read 16-bit word (hex): addr,ptr  e.g. 19,73 = FET1 ADC config"},
+  {"I2CRD",   CMDfunction, 2, (void *)i2cRead,  NULL, "Read 16-bit word (hex): addr,ptr  e.g. 19,74 = FET1 ADC config"},
   {"I2CWR",   CMDfunction, 3, (void *)i2cWrite, NULL, "Write 16-bit word (hex): addr,ptr,val  (system off; ptr 09 refused)"},
   {"SI2CCLK", CMDfunction, 1, (void *)setClk,   NULL, "Set I2C bus clock, kHz: 100 or 400 (SAVE to keep)"},
   {"GI2CCLK", CMDfunction, 0, (void *)getClk,   NULL, "Get I2C bus clock, kHz"},
