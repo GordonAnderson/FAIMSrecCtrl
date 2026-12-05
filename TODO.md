@@ -65,7 +65,7 @@ Notes for interpreting results:
 - On a bare Teensy every I2C transfer NACKs immediately; nothing should take
   long. A slow `I2CSCAN` (T2.5) means transfers are hitting the Wire
   library's 16 mS busy-bus timeout — suspect the line levels.
-- T5.1 relies on enable being allowed without IC11 (see Firmware gaps).
+- T5.1 relies on enable being allowed without IC11 (decided: it stays allowed).
 - The script leaves the Teensy at defaults with settings saved.
 
 **Results**
@@ -168,16 +168,6 @@ First run: 27 passed, 2 failed.
 
 ## Firmware gaps (no hardware needed)
 
-- [ ] `RESCAN` re-checks IC11 but doesn't run `cvBiasInit()`, so if IC11 was
-      missing at boot and found later, its DAC/ADC pins stay unconfigured until
-      a reset or `SCTRLADD`. One-line fix in `rescan()`.
-- [ ] Enable is allowed when IC11 isn't found. Modules are blocked and fault,
-      but a system with no modules configured would run the waveform with
-      CV/Bias dead. Decide: refuse `SFMENA,TRUE` without IC11? (The bare-Teensy
-      waveform test relies on it being allowed.)
-- [ ] Enable flash is too fast to see: `enableSeq` counts 6 `Update()` ticks
-      of 25 mS, so the three RF ON flashes take 150 mS total. The 4.x manual
-      behaviour needs ~150 mS per half period (count ticks per half period).
 - [ ] `I2CRD` / `I2CWR` in hub mode go to whatever channel is selected. Add a
       channel argument if the hub is ever built.
 - [ ] Script slot persistence (reuse USBrepeater's LittleFS_Program code).
@@ -205,4 +195,10 @@ First run: 27 passed, 2 failed.
 - [x] Differential CV/Bias, inverted driver.
 - [x] FET PT1000, hardware trip setting, coolant flow modes.
 - [x] I2C bring-up commands, settable bus clock, stuck-bus recovery.
+- [x] Bare Teensy automatic checks pass (manual checks still open above).
+- [x] `RESCAN` configures IC11 if it turns up after boot.
+- [x] Enable flash: three visible flashes (150 mS half periods), outputs on
+      after ~0.9 s.
+- [x] Decision (2026-12-05): enable stays allowed when IC11 isn't found.
+      Modules are still blocked and fault; CV/Bias just don't run.
 - [x] GAACE_Core `ringBuffer.h` include case (committed, not pushed).
