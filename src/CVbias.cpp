@@ -4,7 +4,17 @@
 //
 //  Ported from FAIMSrect 4.x: coarse + fine DAC pairs (HIGHRES), monitor
 //  ADCs, PSENA enables the +-250V converter (Q7), RevCVbias swaps the two
-//  outputs. IC11 is on the upstream bus at data.CtrlAddr, reachable whatever
+//  outputs.
+//
+//  Output modes (SCVMODE):
+//    SE   — CV amp (IC12) = CV, Bias amp (IC13) = Bias  (4.x behaviour)
+//    DIFF — for a differential FAIMS pair (one FET driver inverted):
+//           CV amp = Bias + CV/2, Bias amp = Bias - CV/2, so the two outputs
+//           share Bias as common mode and carry CV between them.
+//           GCVV returns the measured difference, GBIASV the measured mean.
+//           Each amp is clamped to +/-250 V.
+//  Calibrate (CALCV / CALBIAS) in SE mode; the fits are per amplifier and
+//  hold in both modes. IC11 is on the upstream bus at data.CtrlAddr, reachable whatever
 //  hub channel is selected. Nothing here runs unless ctrlAddrCheck() passed.
 // =============================================================================
 #include "FAIMSrecCtrl.h"
@@ -20,7 +30,7 @@ extern commandProcessor cp;
 #define HIGHRES
 
 float CVmonV = -1, BIASmonV = -1;
-static float lastCV = NAN, lastBias = NAN;
+static float lastA = NAN, lastB = NAN;      // last values written to the CV / Bias paths
 static float activeCV;        // CV actually applied (scan/toggle can override data.CV)
 static bool  cvOverride = false;
 static int   dacCounts[2] = {-1, -1};   // Last coarse counts written: [0] CVSET, [1] BIASSET
@@ -74,19 +84,52 @@ static void readADC(ADCchan *achan, float *value)
   *value = (*value == -1) ? f : FILTER * f + (1 - FILTER) * *value;
 }
 
+static float clampAmp(float v)
+{
+  if (v >  CVAMP_MAX) return  CVAMP_MAX;
+  if (v < -CVAMP_MAX) return -CVAMP_MAX;
+  return v;
+}
+
 void cvBiasUpdate(bool update)
 {
   if (!ctrlAddrValid()) return;
   float cv = cvOverride ? activeCV : data.CV;
-  DACchan *cvDac   = data.RevCVbias ? &data.BIASsetCtrl : &data.CVsetCtrl;
-  DACchan *biasDac = data.RevCVbias ? &data.CVsetCtrl   : &data.BIASsetCtrl;
-  ADCchan *cvAdc   = data.RevCVbias ? &data.BIASmon     : &data.CVmon;
-  ADCchan *biasAdc = data.RevCVbias ? &data.CVmon       : &data.BIASmon;
+  // "A" is the output that carries CV in SE mode; RevCVbias swaps the amps
+  DACchan *aDac = data.RevCVbias ? &data.BIASsetCtrl : &data.CVsetCtrl;
+  DACchan *bDac = data.RevCVbias ? &data.CVsetCtrl   : &data.BIASsetCtrl;
+  ADCchan *aAdc = data.RevCVbias ? &data.BIASmon     : &data.CVmon;
+  ADCchan *bAdc = data.RevCVbias ? &data.CVmon       : &data.BIASmon;
 
-  if (update || (cv != lastCV))          { writeDAC(cvDac, cv);          lastCV = cv; }
-  if (update || (data.Bias != lastBias)) { writeDAC(biasDac, data.Bias); lastBias = data.Bias; }
-  readADC(cvAdc, &CVmonV);
-  readADC(biasAdc, &BIASmonV);
+  float a, b;
+  if (data.CVmode == CV_DIFF) { a = clampAmp(data.Bias + cv / 2); b = clampAmp(data.Bias - cv / 2); }
+  else                        { a = cv; b = data.Bias; }
+
+  if (update || (a != lastA)) { writeDAC(aDac, a); lastA = a; }
+  if (update || (b != lastB)) { writeDAC(bDac, b); lastB = b; }
+
+  static float monA = -1, monB = -1;
+  if (update) monA = monB = -1;
+  readADC(aAdc, &monA);
+  readADC(bAdc, &monB);
+  if (data.CVmode == CV_DIFF) { CVmonV = monA - monB; BIASmonV = (monA + monB) / 2; }
+  else                        { CVmonV = monA;        BIASmonV = monB; }
+}
+
+// SCVMODE,SE|DIFF / GCVMODE
+void setCVmode(void)
+{
+  char *m;
+  if (!cp.getValue(&m, "SE,DIFF")) { cp.sendNAK(ERR_BADARG); return; }
+  data.CVmode = strcmp(m, "DIFF") == 0 ? CV_DIFF : CV_SE;
+  cvBiasUpdate(true);
+  cp.sendACK();
+}
+
+void getCVmode(void)
+{
+  cp.sendACK(false);
+  cp.println(data.CVmode == CV_DIFF ? "DIFF" : "SE");
 }
 
 // =============================================================================
@@ -114,7 +157,7 @@ static void calPoint(int which)       // which: 0 = CV, 1 = Bias
   int pt; float meas;
   if (!cp.getValue(&pt, 1, 2) || !cp.getValue(&meas, -300, 300)) { cp.sendNAK(ERR_BADARG); return; }
   // Output must be on and holding a fixed value
-  if (!ctrlAddrValid() || !data.Enable || scanActive() || (which == 0 && data.EnableAlt))
+  if (!ctrlAddrValid() || !data.Enable || scanActive() || (which == 0 && data.EnableAlt) || data.CVmode != CV_SE)
   { cp.sendNAK(ERR_BADARG); return; }
 
   bool cvPath = (which == 0) != data.RevCVbias;     // true: hardware CV path drives this output
@@ -139,8 +182,7 @@ static void calPoint(int which)       // which: 0 = CV, 1 = Bias
   dac->m = dm; dac->b = (float)cp1.dac - dm * cp1.v;
   adc->m = am; adc->b = (float)cp1.adc - am * cp1.v;
   cp1.valid = false;
-  if (which == 0) CVmonV = -1; else BIASmonV = -1;   // restart monitor filters
-  cvBiasUpdate(true);                                // re-apply setpoints with the new cal
+  cvBiasUpdate(true);                                // re-apply setpoints, restart monitor filters
   cp.sendACK();
 }
 
@@ -164,8 +206,9 @@ void setCVbiasCal(void)
   DACchan *dac; ADCchan *adc; bool isDac; float m, b;
   if (!getCalTarget(&dac, &adc, &isDac)) return;
   if (!cp.getValue(&m) || !cp.getValue(&b) || m == 0) { cp.sendNAK(ERR_BADARG); return; }
-  if (isDac) { dac->m = m; dac->b = b; cvBiasUpdate(true); }
-  else       { adc->m = m; adc->b = b; CVmonV = BIASmonV = -1; }
+  if (isDac) { dac->m = m; dac->b = b; }
+  else       { adc->m = m; adc->b = b; }
+  cvBiasUpdate(true);
   cp.sendACK();
 }
 

@@ -66,6 +66,70 @@ The firmware picks the mode automatically:
 If IC11 doesn't answer at its saved address, module and CV/Bias access is
 blocked. A port whose address clashes with IC11 or another port is unusable.
 
+## Power supplies and drivers
+
+- **Supply:** each PS module has its own record. That holds its ratings
+  (defaults for the UltraVolt 2C24-P125: 2000 V, 62 mA, 125 W), the Iout
+  monitor scale (52 mA/V), its calibrations, a trim voltage, and the FET
+  driver it feeds (`SPSDRV`).
+- **Driver:** a FET module plus the supplies assigned to it. `SDRVV,fet,Vpp`
+  sets the driver voltage, and every supply on that driver is driven to
+  Vpp + its own trim. This covers:
+  - **One supply per driver:** the standard system.
+  - **Two supplies on one driver:** in parallel, combined through diodes and
+    resistors on the FET module. Use `SPSTRIM` to balance them, and check the
+    balance with `GPSSHARE`.
+  - **Two drivers:** for example a differential pair with one FET module built
+    inverting (`SDRVINV`). Frequency and duty are shared, since there's one
+    waveform line.
+- **Limits and faults:** each driver has its own power limit (`SDRVPWR`) and
+  load capacitance (`SDRVLC`, for the expected-power check). Each supply
+  faults on over-current or over-power. `?MAXPWR` is the total for the whole
+  system.
+- **Compatibility:** `SV` and `SLOADC` set every driver at once, as on 4.x.
+  `SPSV` is for a supply that isn't assigned to a driver (bench testing).
+- **Current control:** the PS current-control DAC is held at full scale. The
+  standard 2C24-P125 has no current-programming input.
+
+Example: two supplies in parallel on one FET module, PS on ports 0/1, FET on
+port 2:
+```
+SPSDRV,0,2
+SPSDRV,1,2
+SDRVV,2,1000
+SFMENA,TRUE
+GDRV,2
+GPSSHARE,0
+SPSTRIM,1,5
+```
+`GDRV,2` returns `Vpp,+peak,-peak,W,mA,supplies`.
+
+### PS calibration (`SAVE` afterwards)
+- **Voltage:** put a meter on the PS module HV output, with the system
+  enabled. Set the supply near one end with `SDRVV`, or with `SPSV` if it isn't
+  on a driver, and send `CALPSV,port,1,<meter V>`. Then set it near the other
+  end and send `CALPSV,port,2,<meter V>`. That fits both the setpoint DAC and
+  the voltage monitor. The two points must be at least 50 V apart.
+- **Current:** put a meter on the UltraVolt Iout monitor (pin 3). Change the
+  load with `SFREQ` and send `CALPSI,port,1|2,<monitor V>`. The firmware
+  converts the reading with the supply's mA/V scale. Point 1 can be taken with
+  the system off (0 V). The two points must be at least 2 mA apart.
+
+The monitor scalings are placeholders until these are run. The setpoint
+scaling is exact by design: DAC 0–2.5 V × op-amp gain 2 = Vprog 0–5 V = 0–2000 V.
+
+## CV / Bias modes
+
+- `SCVMODE,SE`: the CV amplifier outputs CV and the Bias amplifier outputs
+  Bias, as on 4.x.
+- `SCVMODE,DIFF`: for a differential output. The CV amplifier outputs
+  Bias + CV/2 and the Bias amplifier outputs Bias − CV/2. `GCVV` returns the
+  measured difference and `GBIASV` the measured mean. Each amplifier is
+  clamped to ±250 V.
+
+Calibrate with `CALCV`/`CALBIAS` in SE mode; the fits are per amplifier and
+apply in both modes.
+
 ## Template adaptations for Teensy
 
 - Settings persist in Teensy EEPROM emulation, which survives uploads. There
@@ -91,8 +155,17 @@ New commands:
 | `RESCAN` | Re-probe the hub and all ports |
 | `SMTYPE,p,NONE\|PS\|FET` / `GMTYPE,p` | Assign / read a port's module type |
 | `SMNAME,p,name` / `GMNAME,p` | Port name |
-| `SPSV,p,V` / `GPSV,p` / `GPSVM,p` | PS voltage setpoint / monitor |
-| `SPSI,p,mA` / `GPSI,p` / `GPSIM,p` | PS current setpoint / monitor |
+| `SPSV,p,V` / `GPSV,p` | PS manual setpoint (not on a driver) / voltage being driven |
+| `GPSVM,p` / `GPSIM,p` | PS voltage / current (mA) monitor |
+| `SPSDRV,p,fet` / `GPSDRV,p` | Assign a PS to a FET driver (-1 = none) |
+| `SPSTRIM,p,V` / `GPSTRIM,p` / `GPSSHARE,p` | PS trim from driver Vpp / share of driver current (%) |
+| `SPSLIM,p,V,mA,W` / `GPSLIM,p` | PS ratings |
+| `SPSIMS,p,mA/V` / `GPSIMS,p` | PS Iout monitor scale |
+| `CALPSV,p,1\|2,V` / `CALPSI,p,1\|2,Vmon` | PS voltage / current calibration points |
+| `SDRVV,f,Vpp` / `GDRVV,f` | Driver peak-to-peak voltage |
+| `SDRVPWR,f,W` / `SDRVLC,f,pF` / `SDRVINV,f,TRUE\|FALSE` | Driver power limit / load capacitance / inverted (with G versions) |
+| `GDRV,f` | Driver status: Vpp, +peak, -peak, W, mA, supplies |
+| `SCVMODE,SE\|DIFF` / `GCVMODE` | CV/Bias single-ended or differential |
 | `SFETTL,p,C` / `GFETT,p` | FET temperature limit / heatsink temperature |
 | `SFETFL,p,v` / `GFETF,p` | FET minimum flow / flow |
 | `SPCAL,p,D\|A,i,m,b` / `GPCAL,p,D\|A,i` | Per-port DAC/ADC calibration |
@@ -106,15 +179,14 @@ New commands:
 1. **Module bus hardware.** Build the translator boards
    (docs/Translator_Design.md). Confirm the strap resistors on the built
    boards (R3/R4 on the modules, R40/R41 on the controller).
-2. **PS scaling.** I need the Ultravolt part (V/I range, polarity,
-   programming/monitor scale). Calibrations and limits are placeholders. Also
-   confirm whether PS I/O2 is the voltage monitor and I/O3 the current
-   monitor, or the reverse.
+2. **PS monitors.** Run `CALPSV`/`CALPSI` on each supply; the monitor
+   scalings are placeholders until then. Confirm that PS I/O2 is the voltage
+   monitor and I/O3 the current monitor, not the reverse.
 3. **FET scaling.** I need the RTD type, temperature-threshold scaling and
    flow sensor part.
-4. **Vpp to PS setpoints.** How `SV` (Vpp) and duty map onto the PS module
-   voltages is not defined for the new system. For now each PS is set directly
-   with `SPSV`, and `SV` is only used in the expected-power check.
+4. **Peak polarity.** `GDRV` assumes the high level lasts for Duty % of the
+   period (+peak = Vpp × (1 − D)). Confirm on a scope, including on an
+   inverted driver.
 5. **Waveform polarity** through the M-LVDS path (`WAVEFORM_INVERT`).
 6. **RJ45 status LED polarity**, assumed active low.
 7. **Enable sequencing** (waveform, then FET, then PS, then CV/Bias) and when

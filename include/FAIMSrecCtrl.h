@@ -22,7 +22,7 @@
 #include <Arduino.h>
 #include <Devices.h>
 
-#define SIGNATURE  0xAA55A5A9     // Change when the Data layout changes
+#define SIGNATURE  0xAA55A5AA     // Change when the Data layout changes
 
 #ifndef HUB_CHANNELS
 #define HUB_CHANNELS 8
@@ -86,6 +86,11 @@
 #define PS_IMON_MAV  52.0f    // Iout monitor scale, mA per volt (datasheet)
 #define FILTER       0.1f
 
+// ── CV / Bias output modes ──────────────────────────────────────────────────
+#define CV_SE     0     // single-ended: CV amp = CV, Bias amp = Bias
+#define CV_DIFF   1     // differential: CV amp = Bias + CV/2, Bias amp = Bias - CV/2
+#define CVAMP_MAX 250.0f  // HVAMP-250 output limit, V
+
 // ── Module types (one per hub port, set by command and saved) ────────────────
 enum ModuleType : uint8_t
 {
@@ -140,6 +145,7 @@ typedef struct
   float         CV;
   float         Bias;
   bool          RevCVbias;
+  uint8_t       CVmode;         // CV_SE: amps are CV and Bias; CV_DIFF: Bias +/- CV/2
   float         CValt;
   bool          EnableAlt;
   float         CVstart;
@@ -191,6 +197,8 @@ void calCV(void);
 void calBias(void);
 void setCVbiasCal(void);
 void getCVbiasCal(void);
+void setCVmode(void);
+void getCVmode(void);
 
 // Scan.cpp
 void startToggle(void);

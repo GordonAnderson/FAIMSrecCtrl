@@ -80,6 +80,7 @@ Data Rev_1_data =
   0,                      // LoadC, pF
   0, 0,                   // CV, Bias
   false,                  // RevCVbias
+  CV_SE,                  // CVmode
   0, false,               // CValt, EnableAlt
   0, 100,                 // CVstart, CVstop
   1000, false,            // Duration mS, ScanExtTrig
@@ -219,6 +220,8 @@ Command cmds[] =
   {"?MAXPWR",  CMDfloat,    -1, (void *)&data.MaxPower,  pwrLimits,  "Maximum total system power, W"},
   // CV and Bias
   {"?REVCVB",  CMDbool,     -1, (void *)&data.RevCVbias, NULL, "Swap Bias and CV outputs"},
+  {"SCVMODE",  CMDfunction,  1, (void *)setCVmode,       NULL, "CV/Bias outputs: SE (CV, Bias) or DIFF (Bias +/- CV/2)"},
+  {"GCVMODE",  CMDfunction,  0, (void *)getCVmode,       NULL, "CV/Bias output mode"},
   {"?CV",      CMDfloat,    -1, (void *)&data.CV,        cvLimits, "CV, V"},
   {"GCVV",     CMDfloat,     0, (void *)&CVmonV,         NULL, "CV monitor, V"},
   {"?BIAS",    CMDfloat,    -1, (void *)&data.Bias,      cvLimits, "Bias, V"},
