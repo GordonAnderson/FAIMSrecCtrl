@@ -3,9 +3,11 @@
 // =============================================================================
 //
 //  Checked every Update() tick while enabled:
-//    1. Total PS power (sum of V*I from the PS module monitors) > MaxPower
-//    2. Total power > expected power for the load (C * Vpp^2 * f) + margin
-//    3. Module faults: missing module, FET over temperature, FET low flow
+//    1. Module faults (Modules.cpp): missing module, FET over temperature or
+//       low flow, PS over current / over power, driver over its power limit,
+//       PS assigned to a port that is not a FET
+//    2. Total PS power (sum of V*I from the PS module monitors) > MaxPower
+//    3. Per driver: power > expected for its load (C * Vpp^2 * f) + margin
 //  Any fault disables the system, latches the Status LED and beeps 500 mS,
 //  as the 4.x firmware did.
 //
@@ -15,6 +17,7 @@
 // =============================================================================
 #include "FAIMSrecCtrl.h"
 #include "Modules.h"
+#include "Hub.h"
 #include <commandProcessor.h>
 #include <string.h>
 
@@ -58,8 +61,20 @@ void protectionUpdate(void)
   if (modulesFault(why, sizeof(why))) { reportFault(why); return; }
   if (millis() - enableTime < ENABLE_GRACE) return;
   if (power > data.MaxPower) { reportFault("Power limit exceeded"); return; }
-  float expected = data.LoadC * 1e-12f * data.Voltage * data.Voltage * data.Freq + FIXEDPWR;
-  if ((data.LoadC > 0) && (power > expected + ERRPWR)) { reportFault("Power above expected for load"); return; }
+  // Per driver: measured power against C*V^2*f for the driver's load
+  for (int8_t i = 0; i < HUB_CHANNELS; i++)
+  {
+    PortConfig &f = data.Port[i];
+    if (!isDriver(i) || f.LoadC <= 0 || driverSupplies(i) == 0) continue;
+    float expected = f.LoadC * 1e-12f * f.Vpp * f.Vpp * data.Freq + FIXEDPWR;
+    if (driverPower(i) > expected + ERRPWR)
+    {
+      char why[48];
+      snprintf(why, sizeof(why), "Driver %d power above expected for load", i);
+      reportFault(why);
+      return;
+    }
+  }
 }
 
 // GFAULT — returns the latched fault reason, or NONE

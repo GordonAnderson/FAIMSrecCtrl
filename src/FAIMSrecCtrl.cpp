@@ -170,12 +170,28 @@ static void getEnable(void)
 
 static void getVersionCmd(void) { cp.sendACK(false); cp.println(Version); }
 
+// SV,Vpp / SLOADC,pF — 4.x-compatible: apply to every FET driver at once
+static void setAllVpp(void)
+{
+  float v;
+  if (!cp.getValue(&v, 0, MAXV)) { cp.sendNAK(ERR_VALUERANGE); return; }
+  data.Voltage = v;
+  for (int8_t i = 0; i < HUB_CHANNELS; i++) if (isDriver(i)) data.Port[i].Vpp = v;
+  cp.sendACK();
+}
+static void setAllLoadC(void)
+{
+  float c;
+  if (!cp.getValue(&c, 0, 1000)) { cp.sendNAK(ERR_VALUERANGE); return; }
+  data.LoadC = c;
+  for (int8_t i = 0; i < HUB_CHANNELS; i++) if (isDriver(i)) data.Port[i].LoadC = c;
+  cp.sendACK();
+}
+
 static int   freqLimits[]  = {1000, 100000};
 static float dutyLimits[]  = {1, 99};
-static float voltLimits[]  = {0, MAXV};
 static float cvLimits[]    = {-250, 250};
-static float loadLimits[]  = {0, 250};
-static float pwrLimits[]   = {0, 100};
+static float pwrLimits[]   = {0, 1000};
 static int   durLimits[]   = {10, 10000000};
 
 // =============================================================================
@@ -196,9 +212,11 @@ Command cmds[] =
   {"GFMENA",   CMDfunction,  0, (void *)getEnable,       NULL, "FAIMS enable state"},
   {"?FREQ",    CMDint,      -1, (void *)&data.Freq,      freqLimits, "FAIMS frequency, Hz"},
   {"?DUTY",    CMDfloat,    -1, (void *)&data.Duty,      dutyLimits, "FAIMS duty cycle, %"},
-  {"?V",       CMDfloat,    -1, (void *)&data.Voltage,   voltLimits, "FAIMS peak to peak voltage"},
-  {"?LOADC",   CMDfloat,    -1, (void *)&data.LoadC,     loadLimits, "Load capacitance, pF"},
-  {"?MAXPWR",  CMDfloat,    -1, (void *)&data.MaxPower,  pwrLimits,  "Maximum total power, W"},
+  {"SV",       CMDfunction,  1, (void *)setAllVpp,       NULL, "Peak to peak voltage for all drivers (per driver: SDRVV)"},
+  {"GV",       CMDfloat,     0, (void *)&data.Voltage,   NULL, "Last SV value"},
+  {"SLOADC",   CMDfunction,  1, (void *)setAllLoadC,     NULL, "Load capacitance for all drivers, pF (per driver: SDRVLC)"},
+  {"GLOADC",   CMDfloat,     0, (void *)&data.LoadC,     NULL, "Last SLOADC value"},
+  {"?MAXPWR",  CMDfloat,    -1, (void *)&data.MaxPower,  pwrLimits,  "Maximum total system power, W"},
   // CV and Bias
   {"?REVCVB",  CMDbool,     -1, (void *)&data.RevCVbias, NULL, "Swap Bias and CV outputs"},
   {"?CV",      CMDfloat,    -1, (void *)&data.CV,        cvLimits, "CV, V"},

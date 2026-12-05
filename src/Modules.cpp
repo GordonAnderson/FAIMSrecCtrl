@@ -14,10 +14,13 @@ extern commandProcessor cp;
 static bool modulesEnabled = false;
 
 // ── Defaults ─────────────────────────────────────────────────────────────────
-//  TODO(scaling): placeholder calibrations. Replace once the Ultravolt part,
-//  RTD and flow sensor are known (see README "Open items").
 //  DAC/ADC counts are the 16-bit values GAACE_Core's AD5593R driver uses
 //  (0..65535 = 0..2.5V with the internal reference).
+//  PS (UltraVolt 2C24-P125): V ctrl is exact by design (0-2.5 V DAC x2 op-amp
+//  gain = 0-5 V Vprog = 0-2000 V). The monitor scalings are placeholders
+//  (2000 V and 62 mA = ADC full scale) until CALPSV / CALPSI are run: the
+//  R19/R17 and R20/R18 dividers depend on the UltraVolt monitor levels.
+//  FET: RTD and flow sensor scaling still TODO(scaling).
 void defaultPortConfig(int8_t port, ModuleType type)
 {
   PortConfig &p = data.Port[port];
@@ -30,16 +33,23 @@ void defaultPortConfig(int8_t port, ModuleType type)
     case MOD_PS:
       snprintf(p.Name, sizeof(p.Name), "PS%d", port);
       p.Vset = 0;
-      p.Iset = 0;
-      p.dac[0] = {PS_VCTRL, 65535.0f / 1000.0f, 0};   // V ctrl: placeholder 1000V full scale
-      p.dac[1] = {PS_ICTRL, 65535.0f / 10.0f,   0};   // I ctrl: placeholder 10mA full scale
-      p.adc[0] = {PS_VMON,  65535.0f / 1000.0f, 0};   // V mon
-      p.adc[1] = {PS_IMON,  65535.0f / 10.0f,   0};   // I mon, mA
+      p.Driver = -1;
+      p.Trim = 0;
+      p.Vmax = PS_VMAX; p.Imax = PS_IMAX; p.Pmax = PS_PMAX; p.ImonScale = PS_IMON_MAV;
+      p.dac[0] = {PS_VCTRL, 65535.0f / PS_VMAX, 0};   // V ctrl, counts per V (exact by design)
+      p.dac[1] = {PS_ICTRL, 1.0f, 0};                 // I ctrl: held at full scale (no Iprog on 2C24-P125)
+      p.adc[0] = {PS_VMON,  65535.0f / PS_VMAX, 0};   // V mon, placeholder until CALPSV
+      p.adc[1] = {PS_IMON,  65535.0f / PS_IMAX, 0};   // I mon, mA, placeholder until CALPSI
       break;
     case MOD_FET:
       snprintf(p.Name, sizeof(p.Name), "FET%d", port);
       p.TempLimit = 70;
       p.FlowMin   = 0;
+      p.Driver    = -1;
+      p.Vpp       = 0;
+      p.Pmax      = PS_PMAX;
+      p.LoadC     = 0;
+      p.Invert    = false;
       p.dac[0] = {FET_TTHRES, 65535.0f / 100.0f, 0};  // Temp threshold, placeholder 100C FS
       p.adc[0] = {FET_TEMP,   65535.0f / 100.0f, 0};  // Heatsink temp, C
       p.adc[1] = {FET_FLOW,   65535.0f / 100.0f, 0};  // Flow, placeholder units
@@ -78,19 +88,89 @@ void modulesInit(void)
   hubSelect(-1);
 }
 
+// ── Drivers ─────────────────────────────────────────────────────────────────
+bool isDriver(int8_t fet)
+{
+  return (fet >= 0) && (fet < HUB_CHANNELS) && (data.Port[fet].Type == MOD_FET);
+}
+
+// Voltage a PS should output: its driver's Vpp + Trim, or its manual Vset
+float psSetpoint(int8_t ps)
+{
+  PortConfig &p = data.Port[ps];
+  float v = isDriver(p.Driver) ? data.Port[p.Driver].Vpp + p.Trim : p.Vset;
+  if (v < 0) v = 0;
+  if (v > p.Vmax) v = p.Vmax;
+  return v;
+}
+
+float psPower(int8_t ps)   // W, from the monitors
+{
+  PortState &s = portState[ps];
+  if (!s.initialized || s.mon[0] < 0 || s.mon[1] < 0) return 0;
+  return s.mon[0] * s.mon[1] / 1000.0f;
+}
+
+float driverCurrent(int8_t fet)   // mA, sum of the driver's supplies
+{
+  float i = 0;
+  for (int8_t k = 0; k < HUB_CHANNELS; k++)
+    if (data.Port[k].Type == MOD_PS && data.Port[k].Driver == fet && portState[k].initialized && portState[k].mon[1] > 0)
+      i += portState[k].mon[1];
+  return i;
+}
+
+float driverPower(int8_t fet)     // W, sum of the driver's supplies
+{
+  float w = 0;
+  for (int8_t k = 0; k < HUB_CHANNELS; k++)
+    if (data.Port[k].Type == MOD_PS && data.Port[k].Driver == fet) w += psPower(k);
+  return w;
+}
+
+int driverSupplies(int8_t fet)
+{
+  int n = 0;
+  for (int8_t k = 0; k < HUB_CHANNELS; k++)
+    if (data.Port[k].Type == MOD_PS && data.Port[k].Driver == fet) n++;
+  return n;
+}
+
+// Capacitively coupled output: the high level lasts Duty % of the period.
+// Normal:   +Vpp*(1-D), -Vpp*D.   Inverted: +Vpp*D, -Vpp*(1-D).
+// VERIFY the polarity convention once the FET output is on a scope.
+void driverPeaks(int8_t fet, float *pos, float *neg)
+{
+  float d = data.Duty / 100.0f;
+  if (data.Port[fet].Invert) d = 1.0f - d;
+  *pos = data.Port[fet].Vpp * (1.0f - d);
+  *neg = -data.Port[fet].Vpp * d;
+}
+
 // ── Setpoints, enable ───────────────────────────────────────────────────────
+static int psDac[HUB_CHANNELS];          // last V-ctrl DAC counts written (for CALPSV)
+int psDacCounts(int8_t ps) { return psDac[ps]; }
+
 void modulesApplySetpoints(bool update)
 {
-  static float lastA[HUB_CHANNELS], lastB[HUB_CHANNELS];
+  static float lastA[HUB_CHANNELS];
   for (int8_t i = 0; i < HUB_CHANNELS; i++)
   {
     PortConfig &p = data.Port[i];
-    if (!portState[i].initialized) continue;
+    if (!portState[i].initialized) { psDac[i] = -1; continue; }
     if (p.Type == MOD_PS)
     {
-      if (update || (p.Vset != lastA[i])) modWriteDAC(i, p.dac[0].Chan, Value2Counts(p.Vset, &p.dac[0]));
-      if (update || (p.Iset != lastB[i])) modWriteDAC(i, p.dac[1].Chan, Value2Counts(p.Iset, &p.dac[1]));
-      lastA[i] = p.Vset; lastB[i] = p.Iset;
+      float v = psSetpoint(i);
+      if (update || (v != lastA[i]))
+      {
+        int cnts = Value2Counts(v, &p.dac[0]);
+        if (cnts < 0) cnts = 0;
+        if (cnts > 65535) cnts = 65535;
+        modWriteDAC(i, p.dac[0].Chan, cnts);
+        psDac[i] = cnts;
+      }
+      if (update) modWriteDAC(i, p.dac[1].Chan, 65535);     // I ctrl full scale (no Iprog)
+      lastA[i] = v;
     }
     else if (p.Type == MOD_FET)
     {
@@ -163,6 +243,13 @@ bool modulesFault(char *why, int len)
     {
       if (s.mon[0] > p.TempLimit) { snprintf(why, len, "Port %d over temperature", i); return true; }
       if ((p.FlowMin > 0) && (s.mon[1] < p.FlowMin)) { snprintf(why, len, "Port %d low flow", i); return true; }
+      if (driverPower(i) > p.Pmax) { snprintf(why, len, "Driver %d power limit", i); return true; }
+    }
+    else if (p.Type == MOD_PS)
+    {
+      if ((p.Driver >= 0) && !isDriver(p.Driver)) { snprintf(why, len, "PS %d driver %d is not a FET", i, p.Driver); return true; }
+      if (s.mon[1] > p.Imax) { snprintf(why, len, "PS %d over current", i); return true; }
+      if (psPower(i) > p.Pmax) { snprintf(why, len, "PS %d power limit", i); return true; }
     }
   }
   return false;
@@ -273,11 +360,24 @@ static void getPortMon(ModuleType t, int idx)
   cp.println(portState[port].mon[idx]);
 }
 
-// TODO(limits): replace placeholder ranges once the Ultravolt model is known
-static void sPSV(void)   { setPortFloat(MOD_PS, offsetof(PortConfig, Vset), 0, 1000); }
-static void gPSV(void)   { getPortFloat(MOD_PS, offsetof(PortConfig, Vset)); }
-static void sPSI(void)   { setPortFloat(MOD_PS, offsetof(PortConfig, Iset), 0, 10); }
-static void gPSI(void)   { getPortFloat(MOD_PS, offsetof(PortConfig, Iset)); }
+// SPSV,port,V — manual setpoint, only for a PS not assigned to a driver
+static void sPSV(void)
+{
+  int port; float v;
+  if (!getPortOfType(&port, MOD_PS)) return;
+  if (!cp.getValue(&v, 0, data.Port[port].Vmax)) { cp.sendNAK(ERR_VALUERANGE); return; }
+  if (isDriver(data.Port[port].Driver)) { cp.sendNAK(ERR_BADARG); return; }   // use SDRVV / SPSTRIM
+  data.Port[port].Vset = v;
+  cp.sendACK();
+}
+// GPSV,port — the voltage the PS is being driven to (driver Vpp + trim, or Vset)
+static void gPSV(void)
+{
+  int port;
+  if (!getPortOfType(&port, MOD_PS)) return;
+  cp.sendACK(false);
+  cp.println(psSetpoint(port));
+}
 static void gPSVM(void)  { getPortMon(MOD_PS, 0); }
 static void gPSIM(void)  { getPortMon(MOD_PS, 1); }
 static void sFETTL(void) { setPortFloat(MOD_FET, offsetof(PortConfig, TempLimit), 0, 100); }
@@ -286,6 +386,116 @@ static void sFETFL(void) { setPortFloat(MOD_FET, offsetof(PortConfig, FlowMin), 
 static void gFETFL(void) { getPortFloat(MOD_FET, offsetof(PortConfig, FlowMin)); }
 static void gFETT(void)  { getPortMon(MOD_FET, 0); }
 static void gFETF(void)  { getPortMon(MOD_FET, 1); }
+
+// ── Drivers / supplies ──────────────────────────────────────────────────────
+static bool getDriver(int *fet)
+{
+  if (cp.getValue(fet, 0, HUB_CHANNELS - 1) && isDriver(*fet)) return true;
+  cp.sendNAK(ERR_BADARG);
+  return false;
+}
+
+// SPSDRV,port,fet — assign a PS to the FET driver on port fet (-1 = none)
+static void sPSDRV(void)
+{
+  int port, fet;
+  if (!getPortOfType(&port, MOD_PS)) return;
+  if (!cp.getValue(&fet, -1, HUB_CHANNELS - 1) || (fet >= 0 && !isDriver(fet))) { cp.sendNAK(ERR_BADARG); return; }
+  if (data.Enable) { cp.sendNAK(ERR_BADARG); return; }
+  data.Port[port].Driver = fet;
+  cp.sendACK();
+}
+static void gPSDRV(void)
+{
+  int port;
+  if (!getPortOfType(&port, MOD_PS)) return;
+  cp.sendACK(false);
+  cp.println((int)data.Port[port].Driver);
+}
+
+// SDRVV,fet,Vpp — driver peak-to-peak voltage (sets every PS on the driver)
+static void sDRVV(void)
+{
+  int fet; float v;
+  if (!getDriver(&fet)) return;
+  if (!cp.getValue(&v, 0, MAXV)) { cp.sendNAK(ERR_VALUERANGE); return; }
+  data.Port[fet].Vpp = v;
+  cp.sendACK();
+}
+static void gDRVV(void)
+{
+  int fet;
+  if (!getDriver(&fet)) return;
+  cp.sendACK(false);
+  cp.println(data.Port[fet].Vpp);
+}
+static void sDRVPWR(void) { setPortFloat(MOD_FET, offsetof(PortConfig, Pmax), 0, 500); }
+static void gDRVPWR(void) { getPortFloat(MOD_FET, offsetof(PortConfig, Pmax)); }
+static void sDRVLC(void)  { setPortFloat(MOD_FET, offsetof(PortConfig, LoadC), 0, 1000); }
+static void gDRVLC(void)  { getPortFloat(MOD_FET, offsetof(PortConfig, LoadC)); }
+
+// SDRVINV,fet,TRUE|FALSE — this FET module is built inverting (differential pair)
+static void sDRVINV(void)
+{
+  int fet; char *v;
+  if (!getDriver(&fet)) return;
+  if (!cp.getValue(&v, "TRUE,FALSE")) { cp.sendNAK(ERR_BADARG); return; }
+  data.Port[fet].Invert = strcmp(v, "TRUE") == 0;
+  cp.sendACK();
+}
+static void gDRVINV(void)
+{
+  int fet;
+  if (!getDriver(&fet)) return;
+  cp.sendACK(false);
+  cp.println(data.Port[fet].Invert);
+}
+
+// GDRV,fet — Vpp,+peak,-peak,power W,current mA,supplies
+static void gDRV(void)
+{
+  int fet; float pos, neg;
+  if (!getDriver(&fet)) return;
+  driverPeaks(fet, &pos, &neg);
+  cp.sendACK(false);
+  cp.print(data.Port[fet].Vpp); cp.print(","); cp.print(pos); cp.print(","); cp.print(neg); cp.print(",");
+  cp.print(driverPower(fet)); cp.print(","); cp.print(driverCurrent(fet)); cp.print(",");
+  cp.println(driverSupplies(fet));
+}
+
+// SPSTRIM,port,V — per-supply offset from the driver Vpp, for load balancing
+static void sPSTRIM(void) { setPortFloat(MOD_PS, offsetof(PortConfig, Trim), -100, 100); }
+static void gPSTRIM(void) { getPortFloat(MOD_PS, offsetof(PortConfig, Trim)); }
+
+// GPSSHARE,port — this supply's share of its driver's current, %
+static void gPSSHARE(void)
+{
+  int port;
+  if (!getPortOfType(&port, MOD_PS)) return;
+  int8_t fet = data.Port[port].Driver;
+  float tot = isDriver(fet) ? driverCurrent(fet) : 0;
+  cp.sendACK(false);
+  cp.println(tot > 0.5f ? 100.0f * portState[port].mon[1] / tot : 0.0f);
+}
+
+// SPSLIM,port,Vmax,Imax mA,Pmax W / GPSLIM,port — supply ratings
+static void sPSLIM(void)
+{
+  int port; float v, i, w;
+  if (!getPortOfType(&port, MOD_PS)) return;
+  if (!cp.getValue(&v, 1, 10000) || !cp.getValue(&i, 0.1f, 2000) || !cp.getValue(&w, 1, 1000)) { cp.sendNAK(ERR_VALUERANGE); return; }
+  data.Port[port].Vmax = v; data.Port[port].Imax = i; data.Port[port].Pmax = w;
+  cp.sendACK();
+}
+static void gPSLIM(void)
+{
+  int port;
+  if (!getPortOfType(&port, MOD_PS)) return;
+  cp.sendACK(false);
+  cp.print(data.Port[port].Vmax); cp.print(","); cp.print(data.Port[port].Imax); cp.print(","); cp.println(data.Port[port].Pmax);
+}
+static void sPSIMS(void) { setPortFloat(MOD_PS, offsetof(PortConfig, ImonScale), 0.01f, 10000); }
+static void gPSIMS(void) { getPortFloat(MOD_PS, offsetof(PortConfig, ImonScale)); }
 
 // SPCAL,port,D|A,index(0-1),m,b — set a port DAC/ADC calibration
 static void setPortCal(void)
@@ -374,12 +584,28 @@ static Command modCmds[] =
   {"GMTYPE", CMDfunction,  1, (void *)getType,     NULL, "Get port module type: port"},
   {"SMNAME", CMDfunction,  2, (void *)setName,     NULL, "Set port module name: port,name"},
   {"GMNAME", CMDfunction,  1, (void *)getName,     NULL, "Get port module name: port"},
-  {"SPSV",   CMDfunction,  2, (void *)sPSV,        NULL, "PS output voltage setpoint: port,V"},
-  {"GPSV",   CMDfunction,  1, (void *)gPSV,        NULL, "PS output voltage setpoint: port"},
-  {"SPSI",   CMDfunction,  2, (void *)sPSI,        NULL, "PS current limit setpoint: port,mA"},
-  {"GPSI",   CMDfunction,  1, (void *)gPSI,        NULL, "PS current limit setpoint: port"},
+  {"SPSV",   CMDfunction,  2, (void *)sPSV,        NULL, "PS manual setpoint (PS not on a driver): port,V"},
+  {"GPSV",   CMDfunction,  1, (void *)gPSV,        NULL, "PS voltage being driven (driver Vpp + trim, or manual): port"},
   {"GPSVM",  CMDfunction,  1, (void *)gPSVM,       NULL, "PS voltage monitor: port"},
   {"GPSIM",  CMDfunction,  1, (void *)gPSIM,       NULL, "PS current monitor, mA: port"},
+  {"SPSDRV", CMDfunction,  2, (void *)sPSDRV,      NULL, "Assign PS to the FET driver on port fet (-1 none): port,fet"},
+  {"GPSDRV", CMDfunction,  1, (void *)gPSDRV,      NULL, "FET driver a PS feeds: port"},
+  {"SPSTRIM",CMDfunction,  2, (void *)sPSTRIM,     NULL, "PS offset from driver Vpp (load balance): port,V"},
+  {"GPSTRIM",CMDfunction,  1, (void *)gPSTRIM,     NULL, "PS offset from driver Vpp: port"},
+  {"GPSSHARE",CMDfunction, 1, (void *)gPSSHARE,    NULL, "PS share of its driver current, %: port"},
+  {"SPSLIM", CMDfunction,  4, (void *)sPSLIM,      NULL, "PS ratings: port,Vmax,Imax mA,Pmax W"},
+  {"GPSLIM", CMDfunction,  1, (void *)gPSLIM,      NULL, "PS ratings: port -> Vmax,Imax,Pmax"},
+  {"SPSIMS", CMDfunction,  2, (void *)sPSIMS,      NULL, "PS Iout monitor scale, mA/V (2C24-P125: 52): port,mA/V"},
+  {"GPSIMS", CMDfunction,  1, (void *)gPSIMS,      NULL, "PS Iout monitor scale, mA/V: port"},
+  {"SDRVV",  CMDfunction,  2, (void *)sDRVV,       NULL, "Driver peak-to-peak voltage: fet,Vpp"},
+  {"GDRVV",  CMDfunction,  1, (void *)gDRVV,       NULL, "Driver peak-to-peak voltage: fet"},
+  {"SDRVPWR",CMDfunction,  2, (void *)sDRVPWR,     NULL, "Driver power limit: fet,W"},
+  {"GDRVPWR",CMDfunction,  1, (void *)gDRVPWR,     NULL, "Driver power limit: fet"},
+  {"SDRVLC", CMDfunction,  2, (void *)sDRVLC,      NULL, "Driver load capacitance: fet,pF"},
+  {"GDRVLC", CMDfunction,  1, (void *)gDRVLC,      NULL, "Driver load capacitance: fet"},
+  {"SDRVINV",CMDfunction,  2, (void *)sDRVINV,     NULL, "Driver FET module built inverting: fet,TRUE|FALSE"},
+  {"GDRVINV",CMDfunction,  1, (void *)gDRVINV,     NULL, "Driver inverting: fet"},
+  {"GDRV",   CMDfunction,  1, (void *)gDRV,        NULL, "Driver status: fet -> Vpp,+pk,-pk,W,mA,supplies"},
   {"SFETTL", CMDfunction,  2, (void *)sFETTL,      NULL, "FET heatsink temperature limit: port,C"},
   {"GFETTL", CMDfunction,  1, (void *)gFETTL,      NULL, "FET heatsink temperature limit: port"},
   {"SFETFL", CMDfunction,  2, (void *)sFETFL,      NULL, "FET minimum flow (0 = not checked): port,value"},

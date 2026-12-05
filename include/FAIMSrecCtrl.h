@@ -22,7 +22,7 @@
 #include <Arduino.h>
 #include <Devices.h>
 
-#define SIGNATURE  0xAA55A5A8     // Change when the Data layout changes
+#define SIGNATURE  0xAA55A5A9     // Change when the Data layout changes
 
 #ifndef HUB_CHANNELS
 #define HUB_CHANNELS 8
@@ -74,7 +74,16 @@
 
 // ── Limits ───────────────────────────────────────────────────────────────────
 #define MAXV         2000     // Peak-to-peak RF voltage limit
-#define MAXPWR       10       // Per HV supply power limit, W — VERIFY
+#define MAXPWR       250      // Total system power limit, W (2 x 125 W supplies)
+
+// ── Default HV supply: UltraVolt 2C24-P125 ──────────────────────────────────
+//  0-2000 V, 62 mA, 125 W; Vprog 0-5 V (PS module op-amp gain 2 from the
+//  0-2.5 V DAC); no current-programming input on the standard part, so the
+//  PS module current-control DAC is held at full scale.
+#define PS_VMAX      2000.0f  // V
+#define PS_IMAX      62.0f    // mA
+#define PS_PMAX      125.0f   // W
+#define PS_IMON_MAV  52.0f    // Iout monitor scale, mA per volt (datasheet)
 #define FILTER       0.1f
 
 // ── Module types (one per hub port, set by command and saved) ────────────────
@@ -88,17 +97,30 @@ enum ModuleType : uint8_t
 // ── Per-port module configuration and calibration (persistent) ───────────────
 //  PS module:  dac[0]=voltage ctrl, dac[1]=current ctrl, adc[0]=V mon, adc[1]=I mon
 //  FET module: dac[0]=temp threshold, adc[0]=heatsink temp, adc[1]=flow
+//
+//  Drivers: a FET module and the PS modules assigned to it (PS Driver = the
+//  FET module's port number). Every PS on a driver is set to the driver Vpp
+//  plus its own Trim; two PS on one driver run in parallel (diode/resistor
+//  combined on the FET module), Trim balances their load.
 typedef struct
 {
   ModuleType  Type;
   uint8_t     Addr;           // Module AD5593R I2C address as seen by the controller
   char        Name[12];       // e.g. "HV+", "HV-", "FET1"
-  float       Vset;           // PS: output voltage setpoint, V
-  float       Iset;           // PS: current limit setpoint, mA
+  float       Vset;           // PS: manual setpoint when not assigned to a driver, V
+  float       Pmax;           // PS: supply power limit, W.  FET: driver power limit, W
   float       TempLimit;      // FET: heatsink over-temperature trip, C
   float       FlowMin;        // FET: minimum flow, sensor units
   DACchan     dac[2];
   ADCchan     adc[2];
+  int8_t      Driver;         // PS: FET port this supply feeds, -1 = none (uses Vset)
+  bool        Invert;         // FET: output inverted in hardware (differential pair)
+  float       Trim;           // PS: added to the driver Vpp for this supply, V
+  float       Vmax;           // PS: rated output voltage, V
+  float       Imax;           // PS: rated output current, mA
+  float       ImonScale;      // PS: Iout monitor scale, mA/V (used by CALPSI)
+  float       Vpp;            // FET: driver peak-to-peak voltage, V
+  float       LoadC;          // FET: driver load capacitance, pF
 } PortConfig;
 
 // ── Persistent data ──────────────────────────────────────────────────────────
@@ -139,7 +161,7 @@ typedef struct
 {
   bool   present;        // AD5593R answered on this hub channel
   bool   initialized;    // AD5593R configured for the port's module type
-  float  mon[2];         // Filtered monitor values (meaning per module type)
+  float  mon[2];         // Filtered monitor values: PS V, mA; FET temp, flow
   bool   enabled;
   bool   fault;
 } PortState;

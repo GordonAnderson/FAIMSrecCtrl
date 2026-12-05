@@ -54,4 +54,14 @@ bool  modulesFault(char *why, int len);  // Any module over-temp / low flow / mi
 
 void defaultPortConfig(int8_t port, ModuleType type);
 
+// Drivers (FET module + the PS modules assigned to it)
+bool  isDriver(int8_t fet);
+float psSetpoint(int8_t ps);          // V the PS is driven to (driver Vpp + Trim, or Vset)
+float psPower(int8_t ps);             // W
+int   psDacCounts(int8_t ps);         // last V-ctrl DAC counts written, -1 if none
+float driverCurrent(int8_t fet);      // mA
+float driverPower(int8_t fet);        // W
+int   driverSupplies(int8_t fet);
+void  driverPeaks(int8_t fet, float *pos, float *neg);
+
 CommandList *moduleCmdList(void);
