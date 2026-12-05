@@ -9,7 +9,8 @@ each one is listed here too. Bench steps that settle them are in
 - [ ] Push FAIMSrecCtrl (`main` is ahead of origin) and GAACE_Core (include
       case fix). After pushing GAACE_Core, `pio pkg update` in FAIMSrecCtrl so
       PlatformIO pulls the fix.
-- [ ] Bare Teensy 4.0 test — see the next section.
+- [ ] Bare Teensy 4.0 test — automatic checks pass (2026-12-05); manual
+      checks still to do. See the next section.
 - [ ] KiCad ERC / DRC on I2CxlateR1.0 before ordering boards.
 
 ## Bare Teensy 4.0 test (Bringup.md stage 0)
@@ -44,19 +45,19 @@ results here.
 
 | Id | Check | Auto | Passed |
 |---|---|---|---|
-| T1.1–T1.3 | `GVER`, unknown command NAKs, round trip < 50 mS | yes | [ ] |
-| T2.1–T2.3 | `GI2CSTAT`: 6 fields, SDA/SCL high (Wire's internal 22k pull-ups), 100 kHz default | yes | [ ] |
-| T2.4–T2.5 | `I2CSCAN`: no devices, < 2 s | yes | [ ] |
-| T2.6 | `GMODS`: IC11 NOT FOUND | yes | [ ] |
-| T2.7 | `I2CRESET` on an idle bus: OK | yes | [ ] |
-| T2.8–T2.10 | `I2CRD` to absent device NAKs; `I2CWR` to ptr 09 refused; `SI2CCLK,250` refused | yes | [ ] |
-| T2.11–T2.12 | 400 kHz takes effect, scan still clean | yes | [ ] |
-| T3.1–T3.3 | `SAVE`, change, `RESTORE` brings values back | yes | [ ] |
+| T1.1–T1.3 | `GVER`, unknown command NAKs, round trip < 50 mS | yes | [x] |
+| T2.1–T2.3 | `GI2CSTAT`: 6 fields, SDA/SCL high (Wire's internal 22k pull-ups), 100 kHz default | yes | [x] |
+| T2.4–T2.5 | `I2CSCAN`: no devices, < 2 s | yes | [x] |
+| T2.6 | `GMODS`: IC11 NOT FOUND | yes | [x] |
+| T2.7 | `I2CRESET` on an idle bus: OK | yes | [x] |
+| T2.8–T2.10 | `I2CRD` to absent device NAKs; `I2CWR` to ptr 09 refused; `SI2CCLK,250` refused | yes | [x] |
+| T2.11–T2.12 | 400 kHz takes effect, scan still clean | yes | [x] |
+| T3.1–T3.3 | `SAVE`, change, `RESTORE` brings values back | yes | [x] |
 | T3.4 | Settings survive a USB power cycle | manual | [ ] |
-| T4.1–T4.5 | Port configured but absent → enable faults "not responding", system off, enable refused while latched; `SMADDR` = IC11 address refused | yes | [ ] |
+| T4.1–T4.5 | Port configured but absent → enable faults "not responding", system off, enable refused while latched; `SMADDR` = IC11 address refused | yes | [x] |
 | T4.6 | Status LED (pin 1) low, buzzer (pin 11) 0.5 s pulse on fault | manual | [ ] |
-| T4.7 | `CLRFAULT` | yes | [ ] |
-| T5.1–T5.5 | Enable/disable with no modules, no fault; `SFREQ`/`SDUTY` limits | yes | [ ] |
+| T4.7 | `CLRFAULT` | yes | [x] |
+| T5.1–T5.5 | Enable/disable with no modules, no fault; `SFREQ`/`SDUTY` limits | yes | [x] |
 | T5.6–T5.10 | Pin 23 at 1 k/50 %, 10 k/33 %, 100 k/10 %, 100 k/90 %; low when off; pin 22 high | manual (scope) | [ ] |
 | T6.1–T6.6 | Pin 18 jumpered to GND: SDA low, auto recovery ~1/s, `I2CRESET` FAILED, commands still work, scan reports it; jumper removed → recovers | manual (jumper) | [ ] |
 
@@ -69,11 +70,72 @@ Notes for interpreting results:
 
 **Results**
 
-_(not run yet)_
+2026-12-05, bare Teensy 4.0 (USB serial 16937360), automatic mode, after the
+two fixes below. Build: FLASH code 96056 / data 49336, RAM1 free 366720,
+RAM2 free 511872; no warnings.
+
+```
+PASS  T1.1  GVER answers with FAIMSrecCtrl  (FAIMSrecCtrl, version 0.1 Dec 3, 2026)
+PASS  T1.2  unknown command NAKs
+PASS  T1.3  command round trip < 50 mS (idle)  (25.2 mS incl. 20 mS quiet time)
+PASS  T2.1  GI2CSTAT returns 6 fields  (100,1,1,0,0,OK)
+PASS  T2.2  SDA and SCL high  (100,1,1,0,0,OK)
+PASS  T2.3  default bus clock 100 kHz  (100,1,1,0,0,OK)
+PASS  T2.4  I2CSCAN finds no devices  (Bus 100 kHz, SDA high, SCL high | No devices answered)
+PASS  T2.5  I2CSCAN completes in < 2 s  (0.32 s)
+PASS  T2.6  GMODS reports IC11 not found
+PASS  T2.7  I2CRESET on an idle bus reports OK  (OK)
+PASS  T2.8  I2CRD to an absent device NAKs
+PASS  T2.9  I2CWR to GPIO output register refused
+PASS  T2.10 SI2CCLK rejects 250
+PASS  T2.11 SI2CCLK,400 takes effect  (400)
+PASS  T2.12 I2CSCAN at 400 kHz still clean
+PASS  T3.1  SAVE ACKs
+PASS  T3.2  RESTORE ACKs
+PASS  T3.3  RESTORE brings back saved clock and name  (400, BenchTest)
+SKIP  T3.4  settings survive a power cycle  (needs --manual)
+PASS  T4.1  SMTYPE / SMADDR accepted
+PASS  T4.2  SMADDR equal to IC11 address refused
+PASS  T4.3  fault latched for missing module  (Port 0 (FET0) not responding)
+PASS  T4.4  system disabled by the fault  (FALSE)
+PASS  T4.5  enable refused while fault latched
+SKIP  T4.6  status LED / buzzer on fault  (needs --manual and a scope or LEDs)
+PASS  T4.7  fault cleared  (NONE)
+PASS  T5.1  enable completes with no modules configured  (TRUE)
+PASS  T5.2  no fault while running with no modules  (NONE)
+PASS  T5.3  disable  (FALSE)
+PASS  T5.4  SFREQ below 1000 refused
+PASS  T5.5  SDUTY 100 refused
+SKIP  T5.6  pin 23 waveform frequency / duty  (needs --manual and a scope)
+SKIP  T6    stuck-bus recovery  (needs --manual and a jumper)
+
+RESULT: 29 passed, 0 failed, 4 skipped
+```
+
+Manual checks (T3.4, T4.6, T5.6–T5.10, T6.x): not run yet — Gordon at the
+bench with `--manual`.
 
 **Findings**
 
-_(none yet)_
+First run: 27 passed, 2 failed.
+- **T2.2 FAIL** `100,0,0,0,11,OK`: SDA/SCL read 0 on an idle, pulled-up bus,
+  and the recovery count climbed ~1/s. `i2cSDA()`/`i2cSCL()` read the GPIO
+  input register while the pins are muxed to LPI2C, assuming SION makes the
+  pad readable. A probe sketch showed GPIO1_PSR and GPIO6_PSR both read 0 in
+  that state (lines read 1 as GPIO). So `i2cService()` saw a stuck bus every
+  tick and ran `i2cRecover()` once a second — with modules attached that would
+  reset LPI2C and the hub every second. Fixed: read by switching the pin to
+  GPIO input for ~100 nS and restoring Wire's mux (probe: LPI2C MSR unchanged,
+  no busy-bus wait on the next transfer). Low-level detection through this
+  path is still to be confirmed by T6 (jumper).
+- **T1.3 FAIL** 107 mS: a test-script artifact. `read(256)` with a 50 mS
+  timeout always waits the full timeout, so each command cost ≥ 100 mS.
+  Fixed in the script (read what is waiting); firmware round trip is ~5 mS.
+- Upload: `teensy-cli` often reports "error writing to Teensy" on the first
+  attempt and succeeds on the retry.
+- The system Python on the Mac has the unrelated `serial` package, not
+  pyserial (`import serial` works but `serial.tools` is missing). Run the
+  script with `~/.platformio/penv/bin/python`, which has pyserial 3.5.
 
 ## Needs bench measurements
 
