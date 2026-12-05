@@ -730,8 +730,14 @@ static void getCtrlAddr(void)
 
 static void rescan(void)
 {
+  bool ctrlWasOK = ctrlAddrValid();
   hubInit();
   ctrlAddrCheck();
+  if (ctrlAddrValid() && !ctrlWasOK)        // IC11 missing at boot, found now: set up its pins
+  {
+    cvBiasInit();
+    if (data.Enable) { cvBiasUpdate(true); cvBiasEnable(true); }
+  }
   modulesInit();
   if (data.Enable) modulesEnable(true);
   cp.sendACK();
