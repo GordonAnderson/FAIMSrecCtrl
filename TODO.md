@@ -6,9 +6,6 @@ each one is listed here too. Bench steps that settle them are in
 
 ## Now
 
-- [ ] Push FAIMSrecCtrl (`main` is ahead of origin) and GAACE_Core (include
-      case fix). After pushing GAACE_Core, `pio pkg update` in FAIMSrecCtrl so
-      PlatformIO pulls the fix.
 - [ ] Bare Teensy 4.0 test — automatic checks pass (2026-12-05); manual
       checks still to do. See the next section.
 - [ ] KiCad ERC / DRC on I2CxlateR1.0 before ordering boards.
@@ -376,4 +373,6 @@ both, it answers at **0x10** and reads back power-up defaults (`74`/`75`/
       after ~0.9 s.
 - [x] Decision (2026-12-05): enable stays allowed when IC11 isn't found.
       Modules are still blocked and fault; CV/Bias just don't run.
-- [x] GAACE_Core `ringBuffer.h` include case (committed, not pushed).
+- [x] GAACE_Core `ringBuffer.h` include case (pushed e672386; `pio pkg update`
+      2026-12-05, which also moved the teensy platform 6.0.0 → 6.1.0; bare
+      Teensy test still 29/0/4).
