@@ -13,7 +13,7 @@ each one is listed here too. Bench steps that settle them are in
       checks still to do. See the next section.
 - [ ] KiCad ERC / DRC on I2CxlateR1.0 before ordering boards.
 - [ ] Controller board test (stage 1) — run 1 and retest 2026-12-09.
-      Open: D2 line driver levels (B9), +-5 V iso loaded. See "Controller board test".
+      Open: +-5 V iso loaded (HVAMPs fitted); D2 driver level with JP4. See "Controller board test".
 
 ## Bare Teensy 4.0 test (Bringup.md stage 0)
 
@@ -195,8 +195,12 @@ rework and cbf667e):
   J11 onto IC8's output). With a wire from JP2 pin 1 to pin 3 (middle open):
   3.3 V on J11 -> pin 4 HIGH, open -> LOW. The J11 input works. With 2-3,
   pin 4 reads LOW with no module (receiver failsafe). JP2 put back on 2-3.
-- Not retested: B9.3 / B9.4 (D2 driver, pin 5 to pin 6),
-  B2.7 / B2.8 (+-5 V iso, needs the HVAMPs as load).
+- B9.3 / B9.4 D2 line driver, J15 pin 5 to pin 6, JP4 (R27 termination)
+  not fitted: D2OUT low -2.5 V, high +2.5 V (pin 5 positive for D2OUT
+  high). Polarity pass; the large swing is the unterminated current-mode
+  driver. Receive (pin 16 low): ~0 V (run 1). Level with JP4 fitted not
+  measured (expect ~0.5 V).
+- Not retested: B2.7 / B2.8 (+-5 V iso, needs the HVAMPs as load).
 - **B7 Trig out J9 inverted**: 5 V with pin 2 low, 0 V with it high. Check
   the IC3 marking (1G17 expected; a 1G14 inverts) and remeasure.
 - **B8.5 Pulse in J11 does not reach pin 4.** Schematic JP2: pin 1 = J11,
