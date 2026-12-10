@@ -13,8 +13,7 @@ each one is listed here too. Bench steps that settle them are in
       checks still to do. See the next section.
 - [ ] KiCad ERC / DRC on I2CxlateR1.0 before ordering boards.
 - [ ] Controller board test (stage 1) — run 1 and retest 2026-12-09.
-      Open: Pulse in J11 / JP2, D2 line driver levels (B9), +-5 V iso
-      loaded. See "Controller board test".
+      Open: D2 line driver levels (B9), +-5 V iso loaded. See "Controller board test".
 
 ## Bare Teensy 4.0 test (Bringup.md stage 0)
 
@@ -191,7 +190,12 @@ rework and cbf667e):
   the 1G17 in the schematic. Firmware now inverts (`TRIGOUT_INVERT`, default
   true, FAIMSrecCtrl.h). Confirmed: J9 idles at 0 V and a CV `TOGGLE`
   switches it 0 / 5 V every second. Pass.
-- Not retested: B8.5 (J11 / JP2), B9.3 / B9.4 (D2 driver, pin 5 to pin 6),
+- B8.5 Pulse in J11: JP2 was on 2-3, which joins D2IN (IC8 OUTD) to
+  pin 4; J11 is on pin 1, so no single jumper reaches pin 4 (1-2 would tie
+  J11 onto IC8's output). With a wire from JP2 pin 1 to pin 3 (middle open):
+  3.3 V on J11 -> pin 4 HIGH, open -> LOW. The J11 input works. With 2-3,
+  pin 4 reads LOW with no module (receiver failsafe). JP2 put back on 2-3.
+- Not retested: B9.3 / B9.4 (D2 driver, pin 5 to pin 6),
   B2.7 / B2.8 (+-5 V iso, needs the HVAMPs as load).
 - **B7 Trig out J9 inverted**: 5 V with pin 2 low, 0 V with it high. Check
   the IC3 marking (1G17 expected; a 1G14 inverts) and remeasure.
@@ -257,7 +261,9 @@ rework and cbf667e):
       `TRIGOUT_INVERT` to match (true for 1G14).
 - [ ] Controller: DC2 must be a 3.3 V output part (SN65MLVD204 on +3V3 iso).
 - [ ] Controller: RF ON / STATUS LED resistors R19 / R18 10k -> 330R.
-- [ ] Controller: JP2 pin order lets J11 (Pulse in) reach Teensy pin 4.
+- [ ] Controller: JP2 has Teensy pin 4 on an outer pin (1 = J11, 2 = D2IN,
+      3 = pin 4). Put pin 4 on the middle pin so 1-2 / 2-3 select J11 or
+      D2IN. R1.0 workaround for Pulse in: wire JP2 pin 1 to pin 3.
 - [ ] Controller: J10 divider keeps pin 3 under 3.6 V with 5 V in; J11
       input protection.
 
