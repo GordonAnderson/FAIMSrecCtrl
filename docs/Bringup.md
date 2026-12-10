@@ -43,15 +43,52 @@ The first boot of a build with a new `SIGNATURE` resets all settings.
 
 ## Stage 1 — Controller board, no modules
 
-1. `I2CSCAN`: SDA and SCL high, `0x11 controller IC11`, nothing else.
-2. `GMODS`: `Controller AD5593R 0x11 found`.
-3. `I2CRD,11,74` etc. should match the table above.
-4. Front panel: Mode button toggles enable (RF ON flashes 3 times first),
-   RF ON light output. Buzzer and status LED are checked on the first fault
-   (stage 2 step 5 makes one).
-5. CV/Bias: enable at low settings, then `CALCV` / `CALBIAS` against a meter.
+### 1a — No HV parts (DCDC2, IC12, IC13 not fitted)
+
+Run `~/.platformio/penv/bin/python tools/controller_board_test.py`
+(interactive; `--only B3,B7` for some sections). It sets each output and
+says where to put the meter or scope; you answer y/n or type the reading.
+Sections: B1 IC11 on the bus and its registers (table above), B2 rails,
+B3 LEDs, B4 buzzer J12, B5 RF ON light J13, B6 aux 24 V J7 / J8, B7 Trig
+out J9, B8 Trig in J10 / Pulse in J11, B9 PS port J15, B10 Mode button and
+enable sequence, B11 FET port J14 waveform, B12 CV / Bias DACs at the
+IC12 / IC13 IN pads, B13 monitor ADCs, B14 fault LED and buzzer. Log:
+`controller_board_test.log`.
+
+Tips:
+- B13: feed the IC12 / IC13 **MON** pads (or jumper IN to MON on each amp
+  footprint); check the pad against the HVAMP-250 pin-out first.
+- J10 / J11: use 3.3 V, not 5 V (see the R1.0 notes).
+- B9 / J15 level depends on JP4: about ±2.5 V open, ±1.1 V with JP4,
+  about ±0.55 V with a terminated module on the far end.
+
+**Results, first R1.0 board, 2026-12-09:** everything passes after the
+rework below (details in [TODO.md](../TODO.md), "Controller board test").
+IC11 configured; rails in range; DACs within 15 mV of the expected IN pad
+voltage from −200 to +200 V; monitors read back through IN-to-MON
+jumpers within 2.1 V of the setting on the default cal; Mode button enables after the
+3-flash sequence (0.85 s) and disables; fault lights STATUS and gives a
+0.5 s, 12 V pulse on J12; FET port waveform clean at 10 kHz / 33 % and
+100 kHz / 10 %.
+
+**R1.0 board notes** (rework or settings each board needs):
+
+| Item | Fitted / drawn | Do |
+|---|---|---|
+| DC2 (isolated +3V3 for IC14, IC15, PCA9615) | 5 V NME part; SN65MLVD204 is 3.6 V max | Fit the 3.3 V part. Measured 3.46 V unloaded |
+| R18, R19 (STATUS, RF ON LEDs) | 10k from 3.3 V: ~0.13 mA, not visible | Fit 330R |
+| IC3 (Trig out buffer) | 74LVC1G14 (marked C14), inverting; schematic says 1G17 | Firmware `TRIGOUT_INVERT` (default true). Set false for a 1G17 |
+| JP2 (Pulse in / D2IN) | Pin 1 = J11, 2 = D2IN, 3 = Teensy pin 4: no jumper joins J11 to pin 4 | 2–3 for D2IN. For Pulse in, wire pin 1 to pin 3, middle open |
+| J10 (Trig in) | 1.2k / 3.3k: 5 V in gives 3.67 V at pin 3 | Use 3.3 V triggers until the respin |
+| J11 (Pulse in) | 1k straight to pin 4 | Use 3.3 V until the respin |
+| DC3 (±5 V for the HVAMPs) | ±5.9 / −6.0 V unloaded; labelled "24 V in", fed 12 V | Confirm the part; recheck in 1b |
+
+### 1b — With the ±250 V converter and HVAMP-250s fitted
+
+1. ±5 V isolated rail loaded (B2.7 / B2.8 limits).
+2. CV/Bias: enable at low settings, then `CALCV` / `CALBIAS` against a meter.
    Check `SCVMODE,DIFF` drives the amps to Bias ± CV/2.
-6. **Record:** aux 24 V outputs (pins 7/8) — when should they be on?
+3. **Record:** aux 24 V outputs (pins 7/8) — when should they be on?
 
 ## Stage 2 — Translator, then one module, no HV
 
