@@ -12,6 +12,8 @@ each one is listed here too. Bench steps that settle them are in
 - [ ] Bare Teensy 4.0 test — automatic checks pass (2026-12-05); manual
       checks still to do. See the next section.
 - [ ] KiCad ERC / DRC on I2CxlateR1.0 before ordering boards.
+- [ ] Controller board test (stage 1) — first run 2026-12-09: 60 pass,
+      24 fail. Rework in progress, then retest. See "Controller board test".
 
 ## Bare Teensy 4.0 test (Bringup.md stage 0)
 
@@ -141,6 +143,53 @@ First run: 27 passed, 2 failed.
   pyserial (`import serial` works but `serial.tools` is missing). Run the
   script with `~/.platformio/penv/bin/python`, which has pyserial 3.5.
 
+## Controller board test (Bringup.md stage 1)
+
+`tools/controller_board_test.py`: interactive, for a controller board with
+the Teensy fitted and no DCDC2 (+-250 V), no HVAMP-250s (IC12, IC13), no
+modules. Sections B1-B14 are listed in the script header. Log goes to
+`controller_board_test.log` (git-ignored).
+
+**Run 1, 2026-12-09**, firmware bf802f2: 60 passed, 24 failed, 1 skipped.
+Passed: IC11 found and configured (B1), 24 / 12 / 5 / 3.3 / 2.5 V rails,
+buzzer J12, RF ON light J13, aux 24 V J7 / J8, Trig in J10, J15 jack LEDs,
+FET port waveform on J14 at 10 kHz / 33 % and 100 kHz / 10 %, CV and Bias
+DACs at the IC12 / IC13 IN pads within 15 mV at -200..+200 V (one CV point
+excepted, below), DIFF mode, fault latched for an absent module.
+
+Findings:
+- **B2.6 isolated "+3V3" is 5 V.** DC2 is an NME 5 V part; SN65MLVD204
+  (IC14, IC15) is 3.0-3.6 V, 4 V abs max. Gordon fitting a 3.3 V converter.
+- **B3, B10.4, B14.2 RF ON / STATUS LEDs not visible.** Anodes on 3.3 V
+  through 10k (R19, R18): ~0.13 mA. Gordon changing them to 330R.
+- **B2.7 / B2.8 +-5 V iso reads +5.9 / -6.0 V** with no HVAMPs fitted
+  (unregulated, unloaded). DC3 is labelled "24V in" but fed from 12 V:
+  confirm the fitted part. Recheck loaded.
+- **B12.R1 REVCVB did not swap the amps** until CV or Bias changed.
+  Fixed in CVbias.cpp (both amps rewritten when RevCVbias changes); to be
+  confirmed on the board.
+- **B13 CV / Bias monitors stuck near -262 V** with 0.75 / 1.75 V on the
+  MON pads. Raw `I2CRD,11,40` returns data (0x3059 = channel 3, ~54 mV,
+  nothing applied), but the ADC sequence register (`I2CRD,11,72`) always
+  reads 0, and `AD5593readADC` discards results whose channel tag doesn't
+  match. Next: IN-to-MON jumper on each amp, then read raw while setting
+  CV / Bias.
+- **B7 Trig out J9 inverted**: 5 V with pin 2 low, 0 V with it high. Check
+  the IC3 marking (1G17 expected; a 1G14 inverts) and remeasure.
+- **B8.5 Pulse in J11 does not reach pin 4.** Schematic JP2: pin 1 = J11,
+  pin 2 (middle) = D2IN, pin 3 = Teensy pin 4, so no single jumper joins
+  J11 to pin 4. Confirm on the board.
+- **B10 Mode button**: pin 5 reads correctly and the button did enable the
+  system, but late against the prompts; likely prompt timing (the script
+  now waits for the change instead of Enter). Retest.
+- **B12.C0 CV -200 V read 0 V**; the other nine CV / Bias points passed.
+  Probably a meter slip; retest.
+- **B9.3 / B9.4 D2 line driver**: low reading skipped, high read 2.5 V
+  (expect ~0.5 V differential, pin 5 to pin 6). Retest after the DC2 change.
+- J10: 5 V in gives 3.67 V at pin 3 (1.2k / 3.3k), over the Teensy 4.0
+  3.6 V limit. J11: 1k straight into pin 4 (via JP2). Consider for the
+  respin.
+
 ## Needs bench measurements
 
 - [ ] **I2C at 400 kHz** through ISO1540 → PCA9615 → cable → LTC4316 →
@@ -183,6 +232,12 @@ First run: 27 passed, 2 failed.
       needs 1992 bytes.
 
 ## Hardware respin items
+
+- [ ] Controller: DC2 must be a 3.3 V output part (SN65MLVD204 on +3V3 iso).
+- [ ] Controller: RF ON / STATUS LED resistors R19 / R18 10k -> 330R.
+- [ ] Controller: JP2 pin order lets J11 (Pulse in) reach Teensy pin 4.
+- [ ] Controller: J10 divider keeps pin 3 under 3.6 V with 5 V in; J11
+      input protection.
 
 - [ ] FET module: add hysteresis to the TL331 trip comparator.
 - [ ] FET module: route TEMPOK to a spare AD5593R I/O (I/O5–7) so the
