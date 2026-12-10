@@ -31,7 +31,13 @@
 // ── Teensy 4.0 pin assignments (FAIMSrecCtrlR1.0) ────────────────────────────
 #define RFONLED     0     // RF ON LED, active low (LED cathode)
 #define STATUSLED   1     // Status/fault LED, active low
-#define TRIGOUT     2     // Trigger out (via 74LVC1G17 buffer to BNC J9)
+#define TRIGOUT     2     // Trigger out (via IC3 buffer to BNC J9)
+// IC3 on the R1.0 boards is a 74LVC1G14 (marked C14), which inverts; the
+// schematic says 74LVC1G17. true = drive pin 2 low for J9 high. Set false
+// (e.g. -DTRIGOUT_INVERT=false in build_flags) for a board with a 1G17.
+#ifndef TRIGOUT_INVERT
+#define TRIGOUT_INVERT true
+#endif
 #define TRIGIN      3     // Trigger in (BNC J10)
 #define PULSEIN     4     // JP2: external Pulse In (BNC J11) or D2IN — VERIFY use
 #define CONTROLPB   5     // Front panel Mode push button

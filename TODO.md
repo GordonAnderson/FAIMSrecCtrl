@@ -13,8 +13,8 @@ each one is listed here too. Bench steps that settle them are in
       checks still to do. See the next section.
 - [ ] KiCad ERC / DRC on I2CxlateR1.0 before ordering boards.
 - [ ] Controller board test (stage 1) — run 1 and retest 2026-12-09.
-      Open: Trig out J9 inverted (IC3 part?), Pulse in J11 / JP2, D2 line
-      driver levels (B9), +-5 V iso loaded. See "Controller board test".
+      Open: Pulse in J11 / JP2, D2 line driver levels (B9), +-5 V iso
+      loaded. See "Controller board test".
 
 ## Bare Teensy 4.0 test (Bringup.md stage 0)
 
@@ -187,10 +187,10 @@ rework and cbf667e):
   timing).
 - B14 fault: STATUS LED on while latched, J12 12 V pulse ~0.5 s on the
   scope. Pass.
-- B7 Trig out J9: still inverted, ~5 V with pin 2 low, ~0 V with pin 2
-  high. Open: firmware idles TRIGOUT low, so J9 sits at 5 V. Check the IC3
-  marking (74LVC1G17 expected); fix the part, or invert in firmware if the
-  board keeps an inverting buffer.
+- B7 Trig out J9: inverted because IC3 is a 74LVC1G14 (marked C14), not
+  the 1G17 in the schematic. Firmware now inverts (`TRIGOUT_INVERT`, default
+  true, FAIMSrecCtrl.h). Confirmed: J9 idles at 0 V and a CV `TOGGLE`
+  switches it 0 / 5 V every second. Pass.
 - Not retested: B8.5 (J11 / JP2), B9.3 / B9.4 (D2 driver, pin 5 to pin 6),
   B2.7 / B2.8 (+-5 V iso, needs the HVAMPs as load).
 - **B7 Trig out J9 inverted**: 5 V with pin 2 low, 0 V with it high. Check
@@ -252,6 +252,9 @@ rework and cbf667e):
 
 ## Hardware respin items
 
+- [ ] Controller: IC3 is fitted as 74LVC1G14 (inverting); schematic says
+      1G17. Make the schematic / BOM match the part chosen and set
+      `TRIGOUT_INVERT` to match (true for 1G14).
 - [ ] Controller: DC2 must be a 3.3 V output part (SN65MLVD204 on +3V3 iso).
 - [ ] Controller: RF ON / STATUS LED resistors R19 / R18 10k -> 330R.
 - [ ] Controller: JP2 pin order lets J11 (Pulse in) reach Teensy pin 4.

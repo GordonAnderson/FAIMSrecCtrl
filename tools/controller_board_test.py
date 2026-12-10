@@ -48,6 +48,7 @@ except ImportError:
 ACK, NAK = "\x06", "\x15"
 TEENSY_VID = 0x16C0
 CTRL = "11"                      # IC11 address (hex) as built
+TRIGOUT_INVERT = True            # IC3 is a 74LVC1G14 on R1.0 boards (FAIMSrecCtrl.h)
 results = []
 logf = None
 
@@ -278,13 +279,14 @@ def b6_aux(t, vin):
 
 
 def b7_trigout(t):
-    out("\n── B7 Trigger out J9 (pin 2 -> 74LVC1G17 at 5 V -> 47R) ──")
+    out("\n── B7 Trigger out J9 (pin 2 -> IC3 at 5 V -> 47R) ──")
+    out(f"  IC3 {'74LVC1G14, inverting' if TRIGOUT_INVERT else '74LVC1G17'} (TRIGOUT_INVERT = {TRIGOUT_INVERT}, as the firmware)")
     pause("Meter or scope on J9 (BNC centre)")
-    t.dout(2, False)
-    measure("B7.1", "J9 low", "Pin 2 LOW. Reading on J9", -0.1, 0.4)
-    t.dout(2, True)
-    measure("B7.2", "J9 high", "Pin 2 HIGH. Reading on J9", 4.5, 5.25)
-    t.dout(2, False)
+    t.dout(2, TRIGOUT_INVERT)
+    measure("B7.1", "J9 low", f"Pin 2 {'HIGH' if TRIGOUT_INVERT else 'LOW'}. Reading on J9", -0.1, 0.4)
+    t.dout(2, not TRIGOUT_INVERT)
+    measure("B7.2", "J9 high", f"Pin 2 {'LOW' if TRIGOUT_INVERT else 'HIGH'}. Reading on J9", 4.5, 5.25)
+    t.dout(2, TRIGOUT_INVERT)
 
 
 def b8_trigin(t):
@@ -489,7 +491,7 @@ def b14_fault(t):
 def restore(t):
     t.cmd("SFMENA,FALSE")
     for pin, high in ((0, True), (1, True), (11, False), (12, False), (7, False), (8, False),
-                      (2, False), (15, True), (16, False), (17, False)):
+                      (2, TRIGOUT_INVERT), (15, True), (16, False), (17, False)):
         t.dout(pin, high)
     t.cmd("CLRFAULT")
     t.cmd("RESTORE")

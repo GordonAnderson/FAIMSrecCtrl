@@ -27,11 +27,14 @@ static uint32_t t0;
 
 static void trigISR(void) { trigEdge = true; }
 
+// Trigger out at J9: true = J9 high. Handles an inverting IC3 (TRIGOUT_INVERT).
+static void trigOut(bool high) { digitalWrite(TRIGOUT, high != TRIGOUT_INVERT ? HIGH : LOW); }
+
 static void endScan(void)
 {
   scanning = toggling = armed = false;
   setCVvalue(NAN);
-  digitalWrite(TRIGOUT, LOW);
+  trigOut(false);
 }
 
 static void scanTick(void)
@@ -45,7 +48,7 @@ static void scanTick(void)
     setCVvalue(digitalRead(TRIGIN) ? data.CValt : NAN);
     return;
   }
-  if (armed && edge) { armed = false; scanning = true; t0 = now; digitalWrite(TRIGOUT, HIGH); }
+  if (armed && edge) { armed = false; scanning = true; t0 = now; trigOut(true); }
   if (scanning)
   {
     uint32_t dt = now - t0;
@@ -58,7 +61,7 @@ static void scanTick(void)
     {
       t0 = now;
       altState = !altState;
-      digitalWrite(TRIGOUT, altState);
+      trigOut(altState);
       setCVvalue(altState ? data.CValt : data.CV);
     }
   }
@@ -68,7 +71,7 @@ void scanInit(void)
 {
   pinMode(TRIGIN, INPUT);
   pinMode(TRIGOUT, OUTPUT);
-  digitalWrite(TRIGOUT, LOW);
+  trigOut(false);
   attachInterrupt(digitalPinToInterrupt(TRIGIN), trigISR, RISING);
   scanThread.setName((char *)"Scan");
   scanThread.onRun(scanTick);
@@ -92,7 +95,7 @@ void startScan(void)
   if (scanActive()) return;
   setCVvalue(data.CVstart);
   if (data.ScanExtTrig) { armed = true; trigEdge = false; }
-  else { scanning = true; t0 = millis(); digitalWrite(TRIGOUT, HIGH); }
+  else { scanning = true; t0 = millis(); trigOut(true); }
 }
 
 void stopScan(void)
