@@ -94,6 +94,10 @@ static float clampAmp(float v)
 void cvBiasUpdate(bool update)
 {
   if (!ctrlAddrValid()) return;
+  // REVCVB is a plain setting: when it changes, rewrite both amps so the
+  // swap takes effect now, not at the next CV / Bias change
+  static bool lastRev = false;
+  if (data.RevCVbias != lastRev) { lastRev = data.RevCVbias; update = true; }
   float cv = cvOverride ? activeCV : data.CV;
   // "A" is the output that carries CV in SE mode; RevCVbias swaps the amps
   DACchan *aDac = data.RevCVbias ? &data.BIASsetCtrl : &data.CVsetCtrl;
