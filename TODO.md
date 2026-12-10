@@ -12,8 +12,9 @@ each one is listed here too. Bench steps that settle them are in
 - [ ] Bare Teensy 4.0 test — automatic checks pass (2026-12-05); manual
       checks still to do. See the next section.
 - [ ] KiCad ERC / DRC on I2CxlateR1.0 before ordering boards.
-- [ ] Controller board test (stage 1) — first run 2026-12-09: 60 pass,
-      24 fail. Rework in progress, then retest. See "Controller board test".
+- [ ] Controller board test (stage 1) — run 1 and retest 2026-12-09.
+      Open: Trig out J9 inverted (IC3 part?), Pulse in J11 / JP2, D2 line
+      driver levels (B9), +-5 V iso loaded. See "Controller board test".
 
 ## Bare Teensy 4.0 test (Bringup.md stage 0)
 
@@ -174,7 +175,24 @@ Findings:
   +0.6 (default cal constants; CALCV / CALBIAS with the HVAMPs fitted).
   The IC11 ADC also reads its own DAC pin I/O0 within 5 counts.
 - Rework 2026-12-09: DC2 changed to a 3.3 V part, R18 / R19 to 330R.
-  Retest B2, B3, B9, B10, B14.
+
+**Retest 2026-12-09** (failed checks only, driven by Claude, after the
+rework and cbf667e):
+- B2.6 isolated +3V3: 3.46 V on J14 pin 7 to pin 8. Pass (near the
+  SN65MLVD204 3.6 V limit with no load; recheck with modules).
+- B3 RF ON / STATUS LEDs: on with pins 0 / 1 low, off with them high. Pass.
+- B12.C0 CV -200 V at IC12 IN: 0.32 V. Pass (run 1 was a meter slip).
+- B10 Mode button: release enabled after 0.85 s (3 flashes, RF ON stays
+  on, PSENA 0x20); second press disabled (PSENA 0). Pass (run 1 was prompt
+  timing).
+- B14 fault: STATUS LED on while latched, J12 12 V pulse ~0.5 s on the
+  scope. Pass.
+- B7 Trig out J9: still inverted, ~5 V with pin 2 low, ~0 V with pin 2
+  high. Open: firmware idles TRIGOUT low, so J9 sits at 5 V. Check the IC3
+  marking (74LVC1G17 expected); fix the part, or invert in firmware if the
+  board keeps an inverting buffer.
+- Not retested: B8.5 (J11 / JP2), B9.3 / B9.4 (D2 driver, pin 5 to pin 6),
+  B2.7 / B2.8 (+-5 V iso, needs the HVAMPs as load).
 - **B7 Trig out J9 inverted**: 5 V with pin 2 low, 0 V with it high. Check
   the IC3 marking (1G17 expected; a 1G14 inverts) and remeasure.
 - **B8.5 Pulse in J11 does not reach pin 4.** Schematic JP2: pin 1 = J11,
