@@ -166,14 +166,15 @@ Findings:
   (unregulated, unloaded). DC3 is labelled "24V in" but fed from 12 V:
   confirm the fitted part. Recheck loaded.
 - **B12.R1 REVCVB did not swap the amps** until CV or Bias changed.
-  Fixed in CVbias.cpp (both amps rewritten when RevCVbias changes); to be
-  confirmed on the board.
-- **B13 CV / Bias monitors stuck near -262 V** with 0.75 / 1.75 V on the
-  MON pads. Raw `I2CRD,11,40` returns data (0x3059 = channel 3, ~54 mV,
-  nothing applied), but the ADC sequence register (`I2CRD,11,72`) always
-  reads 0, and `AD5593readADC` discards results whose channel tag doesn't
-  match. Next: IN-to-MON jumper on each amp, then read raw while setting
-  CV / Bias.
+  Fixed in cbf667e (both amps rewritten when RevCVbias changes). Confirmed
+  2026-12-09: CV +100 moves to I/O2 (0xAEC) and back.
+- **B13 monitors stuck near -262 V: test connection, not a fault.** The
+  voltage was on the wrong pad. With IN-to-MON jumpers on IC12 / IC13
+  (2026-12-09): CV -100 reads -101.0, Bias +100 reads +102.0, 0 reads
+  +0.6 (default cal constants; CALCV / CALBIAS with the HVAMPs fitted).
+  The IC11 ADC also reads its own DAC pin I/O0 within 5 counts.
+- Rework 2026-12-09: DC2 changed to a 3.3 V part, R18 / R19 to 330R.
+  Retest B2, B3, B9, B10, B14.
 - **B7 Trig out J9 inverted**: 5 V with pin 2 low, 0 V with it high. Check
   the IC3 marking (1G17 expected; a 1G14 inverts) and remeasure.
 - **B8.5 Pulse in J11 does not reach pin 4.** Schematic JP2: pin 1 = J11,
