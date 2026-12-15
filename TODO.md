@@ -296,6 +296,12 @@ both, it answers at **0x10** and reads back power-up defaults (`74`/`75`/
 - [ ] **Peak polarity**: `GDRV` assumes high for Duty % of the period
       (+peak = Vpp·(1−D)). Confirm on a scope, normal and inverted driver
       (Modules.cpp).
+- [ ] **FET module IC4 delay line supply.** BOM part DS1100Z-75+ (5 V
+      family, as far as known; the 3.3 V part is DS1100L) runs from the
+      module 3.3 V rail (NCP1117-3.3). Check the datasheet, and scope the
+      gate-drive timing / non-overlap at 1 kHz and 100 kHz. Before the FET
+      test: strap to 0x10 (R3 off, R4 on), rewire JP3 SDA bias, RTD
+      resistor (~1.1k) on J5.
 - [ ] **Waveform polarity** through the M-LVDS path (`WAVEFORM_INVERT`,
       Waveform.cpp).
 - [ ] **RJ45 status LED polarity** on the FET module, assumed active low
