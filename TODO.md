@@ -264,7 +264,7 @@ both, it answers at **0x10** and reads back power-up defaults (`74`/`75`/
 - **Status LED on while disabled.** Setting up a port wrote all module
   outputs to 0, and the PS status LED is active low, so the jack LED came
   on at `RESCAN` with the system off. Fixed in `configPort` (LED bit high);
-  VERIFY after the next upload.
+  confirmed 2026-12-15: the LED stays off until enable.
 - **BLINK LED (link indicator): IC6 is the wrong part.** The LED is driven
   by the J15 D2 line: controller pin 17 -> IC15 -> cable 5/6 -> IC9 R ->
   IC6 channel D (reverse) -> LED cathode, on while D2 is low. Firmware now
@@ -274,7 +274,11 @@ both, it answers at **0x10** and reads back power-up defaults (`74`/`75`/
   ISO7740DWR (4 forward, 0 reverse), so channel D drives against IC9 R and
   the LED side is an input. Controller and FET module use ISO7741DWR
   (3 / 1), which matches the ISO7241 symbol. R1.0 rework: replace PS IC6
-  with ISO7741DWR (pin compatible), then recheck the BLINK LED.
+  with ISO7741DWR (pin compatible).
+  **2026-12-15, IC6 swapped to ISO7741DWR: pass.** BLINK flashes at 1 Hz
+  with the module on J15 (on J14 it stays on solid: I2C still links, but
+  J14 carries D1, not D2). Pull the J15 cable: it stops; plug back in: it
+  flashes again within about a second.
 
 ## Needs bench measurements
 
