@@ -240,6 +240,41 @@ both, it answers at **0x10** and reads back power-up defaults (`74`/`75`/
   PS module JP2. Needed too on FET module JP3 and translator JP1 / JP3.
 - **PS module address strap changed to 0x10.** As built (0x11) it clashes
   with IC11 on an untranslated cable.
+- **Vprog / Iprog drive (IC4 / IC5, OP1177, gain 2): pass.** Raw writes
+  with the system off: reference on (`0B` = `0200`), I/O0 and I/O1 as DACs
+  (`05` = `0003`), GPIO config left at `0000` so the UltraVolt ENABLE (I/O4)
+  stayed undriven and pulled low. DAC 0 / 1.0 / 2.0 V gave 0 / 2.00 / 4.00 V
+  at both op-amp outputs (into RADJ and IPROG). DACs left at 0.
+- **Voltage monitor is I/O3, not I/O2** (Modules.h had them swapped; fixed).
+  RADJ (pin 6) looped to EOUT_MON (pin 14), UltraVolt not fitted. Vprog 0 /
+  2.0 / 4.0 V read 0 / 0.636 / 1.273 V on I/O3 (expected x 47k/147k: 0 /
+  0.639 / 1.279 V); I/O2 stayed at 0. The R20 / R18 divider checks out.
+- **Current monitor is I/O2.** IPROG (pin 13) looped to IOUT_MON (pin 3).
+  Iprog 0 / 1.0 / 2.0 / 2.5 V read 0.002 / 0.906 / 1.813 / 2.269 V on I/O2
+  (expected x 100k/110k: 0 / 0.909 / 1.818 / 2.273 V); I/O3 stayed at 0.
+  The R19 / R17 divider checks out. At full scale (EOUT_MON 5 V, 62 mA =
+  ~1.19 V IOUT_MON) the ADC sees 1.60 V and 1.08 V, inside its 2.5 V range.
+- **Enable and status LED: pass.** New firmware (monitor channels swapped),
+  `SMTYPE,0,PS`, `SMADDR,0,10`, `SPSV,0,0`, `RESCAN`: port 0 ready, config
+  readback `000C / 0003 / 0030 / 0200` as in Bringup.md, DAC1 at full scale
+  (`9FFF`). Not saved. `SFMENA,TRUE` for ~20 s, twice: DC/DC2 pin 4
+  (ENABLE) 0 -> 5 V while enabled and back to 0 on `SFMENA,FALSE`; RJ45
+  status LED on while enabled (active low, as assumed); no fault. Remove the
+  IPROG-IOUT_MON loop first: Iprog full scale reads ~62 mA and would trip.
+- **Status LED on while disabled.** Setting up a port wrote all module
+  outputs to 0, and the PS status LED is active low, so the jack LED came
+  on at `RESCAN` with the system off. Fixed in `configPort` (LED bit high);
+  VERIFY after the next upload.
+- **BLINK LED (link indicator): IC6 is the wrong part.** The LED is driven
+  by the J15 D2 line: controller pin 17 -> IC15 -> cable 5/6 -> IC9 R ->
+  IC6 channel D (reverse) -> LED cathode, on while D2 is low. Firmware now
+  transmits on D2 and flashes it at 1 Hz while every PS port is linked
+  (`psLinkLed`, Modules.cpp); `DIN,17` shows it toggling. The LED stayed
+  dark and IC9 R (pin 1) showed contention: the PS BOM has IC6 as
+  ISO7740DWR (4 forward, 0 reverse), so channel D drives against IC9 R and
+  the LED side is an input. Controller and FET module use ISO7741DWR
+  (3 / 1), which matches the ISO7241 symbol. R1.0 rework: replace PS IC6
+  with ISO7741DWR (pin compatible), then recheck the BLINK LED.
 
 ## Needs bench measurements
 
@@ -248,10 +283,9 @@ both, it answers at **0x10** and reads back power-up defaults (`74`/`75`/
       (`SI2CCLK`).
 - [ ] **Strap resistors** on the built boards: R3/R4 on the modules, R40/R41
       on the controller.
-- [ ] **PS monitor channels and scaling.** Confirm I/O2 = voltage monitor,
-      I/O3 = current monitor (Modules.h). Run `CALPSV` / `CALPSI` on every
-      supply; the scalings are placeholders until then (R19/R17, R20/R18
-      dividers unverified).
+- [ ] **PS monitor scaling.** Run `CALPSV` / `CALPSI` on every supply; the
+      scalings are placeholders until then. (Channels settled 2026-12-14:
+      I/O3 = voltage, I/O2 = current; see "PS module link test".)
 - [ ] **Power check constants** `FIXEDPWR` / `ERRPWR` (Protection.cpp) are 4.x
       values for a 10 W supply. Set from measured driver power against
       `LoadC·Vpp²·f`. Expect nuisance trips until then.
@@ -260,15 +294,17 @@ both, it answers at **0x10** and reads back power-up defaults (`74`/`75`/
       (Modules.cpp).
 - [ ] **Waveform polarity** through the M-LVDS path (`WAVEFORM_INVERT`,
       Waveform.cpp).
-- [ ] **RJ45 status LED polarity** on the modules, assumed active low
-      (Modules.h).
+- [ ] **RJ45 status LED polarity** on the FET module, assumed active low
+      (Modules.h). PS module confirmed active low 2026-12-14.
 - [ ] **TL331 hardware trip**: how much it chatters near the threshold;
       whether `HWTRIP_MARGIN` (5 °C) is enough.
 - [ ] **Analog flow sensor**: volts at no flow / normal flow → `SFETFL`.
 - [ ] **Enable sequencing** waveform → FET → PS → CV/Bias, and disable in
       reverse (Modules.cpp, FAIMSrecCtrl.cpp).
 - [ ] **Aux 24 V outputs** (pins 7/8): when to switch them on. Held off now.
-- [ ] **Pulse In / D2IN** (pin 4, JP2) and the purpose of the PS-port D2 line.
+- [ ] **Pulse In / D2IN** (pin 4, JP2). The PS-port D2 line now transmits
+      (BLINK link LED, 2026-12-14), so D2IN has nothing to receive; pin 4 is
+      only useful as Pulse In (JP2 pin 1 to 3 on R1.0).
 
 ## Firmware gaps (no hardware needed)
 
@@ -289,6 +325,8 @@ both, it answers at **0x10** and reads back power-up defaults (`74`/`75`/
       Controller JP5 (R28 / R30), PS module JP2 (R28 / R30), FET module JP3
       (R34 / R36), translator JP1 (R3 / R5) and JP3 (R11 / R13). Found
       2026-12-14 (see "PS module link test").
+- [ ] PS module BOM: IC6 must be ISO7741DWR (3 forward / 1 reverse), not
+      ISO7740DWR. Channel D carries D2 back to the BLINK LED.
 - [ ] PS module: IC2 is drawn as an LT1129 3.3 V LDO (value "3.3V"), but
       the BOM part is UA78M05CDCYR and the board has it: the "3.3V" rail
       measures 5.0 V (2026-12-14). Keep 5 V: the AD5593R, IC3 74LVC1G17 and

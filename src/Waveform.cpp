@@ -25,11 +25,12 @@ void waveformInit(void)
   // FET port digital line: controller always transmits
   pinMode(D1DIR, OUTPUT);
   digitalWrite(D1DIR, HIGH);
-  // PS port digital line: purpose still open (docs/Hub_Design.md), receive for now
-  pinMode(D2DIR, OUTPUT);
-  digitalWrite(D2DIR, LOW);
+  // PS port digital line: drives only the BLINK LED on each PS module (LED on
+  // while D2 is low). Transmit, held high (LED off); Modules.cpp flashes it.
   pinMode(D2OUT, OUTPUT);
-  digitalWrite(D2OUT, LOW);
+  digitalWrite(D2OUT, HIGH);
+  pinMode(D2DIR, OUTPUT);
+  digitalWrite(D2DIR, HIGH);
   pinMode(D1IN, INPUT);
 
   analogWriteResolution(PWM_BITS);

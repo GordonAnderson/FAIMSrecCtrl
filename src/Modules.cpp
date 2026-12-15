@@ -14,6 +14,7 @@
 extern commandProcessor cp;
 
 static bool modulesEnabled = false;
+static void psLinkLed(void);
 
 // ── Defaults ─────────────────────────────────────────────────────────────────
 //  DAC/ADC counts are the 16-bit values GAACE_Core's AD5593R driver uses
@@ -111,7 +112,9 @@ static bool configPort(int8_t port)
     case MOD_FET: err = ad5593config(data.Port[port].Addr, FET_DAC_MASK, FET_ADC_MASK, FET_DO_MASK); break;
     default: return false;
   }
-  modWriteDO(port, 0);   // ad5593config already cleared the outputs; keep shadow in sync
+  // Enable off, status LED (active low) off: same state modulesEnable(false) leaves.
+  // VERIFY: the PS module jack LED should stay off after RESCAN with the system off.
+  modWriteDO(port, (data.Port[port].Type == MOD_PS) ? (1 << PS_LED) : (1 << FET_LED));
   s.mon[0] = s.mon[1] = -1;
   s.rtdErr = 0; s.flowBad = 0; s.flowV = 0;
   s.enabled = false;
@@ -274,6 +277,25 @@ void modulesUpdate(void)
   }
   modulesApplySetpoints(false);
   hubSelect(-1);
+  psLinkLed();
+}
+
+// BLINK LED on the PS modules, driven by the J15 D2 line (LED on while D2 is
+// low; every PS module on the line shows the same thing). Flash at 1 Hz while
+// every configured PS port is linked (configured and answering); off if none
+// is configured or any is lost. VERIFY on hardware: D2OUT toggles (checked
+// 2026-12-14), but the R1.0 PS module has the wrong IC6 (ISO7740, see TODO).
+static void psLinkLed(void)
+{
+  bool any = false, all = true;
+  for (int8_t i = 0; i < HUB_CHANNELS; i++)
+  {
+    if (data.Port[i].Type != MOD_PS) continue;
+    any = true;
+    if (!portState[i].initialized) all = false;
+  }
+  bool on = any && all && ((millis() % 1000) < 500);
+  digitalWrite(D2OUT, on ? LOW : HIGH);
 }
 
 float modulesTotalPower(void)
