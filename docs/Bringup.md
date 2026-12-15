@@ -81,6 +81,7 @@ jumpers within 2.1 V of the setting on the default cal; Mode button enables afte
 | JP2 (Pulse in / D2IN) | Pin 1 = J11, 2 = D2IN, 3 = Teensy pin 4: no jumper joins J11 to pin 4 | 2–3 for D2IN. For Pulse in, wire pin 1 to pin 3, middle open |
 | J10 (Trig in) | 1.2k / 3.3k: 5 V in gives 3.67 V at pin 3 | Use 3.3 V triggers until the respin |
 | J11 (Pulse in) | 1k straight to pin 4 | Use 3.3 V until the respin |
+| dI2C SDA termination (controller JP5; PS JP2, FET JP3, translator JP1 / JP3) | Bias reversed: DSDAM to the +3V3 resistor, DSDAP to GNDA, so SDA idles low and the far PCA9615 never passes traffic | No jumpers; wire pin 1 to pin 4 and pin 3 to pin 2. SCL header as drawn |
 | DC3 (±5 V for the HVAMPs) | ±5.9 / −6.0 V unloaded; labelled "24 V in", fed 12 V | Confirm the part; recheck in 1b |
 
 ### 1b — With the ±250 V converter and HVAMP-250s fitted

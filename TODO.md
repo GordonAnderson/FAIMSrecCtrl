@@ -219,6 +219,28 @@ rework and cbf667e):
   3.6 V limit. J11: 1k straight into pin 4 (via JP2). Consider for the
   respin.
 
+## PS module link test (2026-12-14)
+
+PS module cabled straight to J15 (no translator). Its AD5593R never
+answered (`I2CSCAN` showed only IC11 at 0x11). Fixed by two changes; with
+both, it answers at **0x10** and reads back power-up defaults (`74`/`75`/
+`78`/`7B` = `0000`, DAC readback `50` = `8000`, `51` = `9000`). IC11 at
+0x11 still reads its correct config, so no clash.
+
+- **dI2C SDA termination bias reversed** (schematic error, all boards).
+  Measured at the PS module, idle, jumpers as drawn: DSDAM 1.85 V, DSDAP
+  1.58 V, but DSCLP 1.85 V, DSCLM 1.58 V. The SDA pair idles at logic low,
+  so the far PCA9615 never sees an idle bus and passes nothing (signal on
+  IC8's differential side, nothing on its SDA / SCL side). The netlists
+  show the same wiring on every board: the SDA header joins DSDAM to the
+  +3V3 bias resistor and DSDAP to the GNDA one; the SCL header is the right
+  way round.
+  R1.0 rework: on the SDA termination header, no jumpers; wire pin 1
+  (DSDAM) to pin 4 and pin 3 (DSDAP) to pin 2. Done on controller JP5 and
+  PS module JP2. Needed too on FET module JP3 and translator JP1 / JP3.
+- **PS module address strap changed to 0x10.** As built (0x11) it clashes
+  with IC11 on an untranslated cable.
+
 ## Needs bench measurements
 
 - [ ] **I2C at 400 kHz** through ISO1540 → PCA9615 → cable → LTC4316 →
@@ -262,6 +284,13 @@ rework and cbf667e):
 
 ## Hardware respin items
 
+- [ ] **All boards: dI2C SDA termination bias reversed.** DSDAP must go to
+      the +3V3 bias resistor and DSDAM to the GNDA one, as SCL already does.
+      Controller JP5 (R28 / R30), PS module JP2 (R28 / R30), FET module JP3
+      (R34 / R36), translator JP1 (R3 / R5) and JP3 (R11 / R13). Found
+      2026-12-14 (see "PS module link test").
+- [ ] PS module: IC2 is labelled 3.3V but the BOM part is UA78M05CDCYR
+      (5 V). Check what is fitted and its output, and fix the BOM.
 - [ ] Controller: IC3 is fitted as 74LVC1G14 (inverting); schematic says
       1G17. Make the schematic / BOM match the part chosen and set
       `TRIGOUT_INVERT` to match (true for 1G14).
