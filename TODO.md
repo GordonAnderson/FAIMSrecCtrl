@@ -289,8 +289,13 @@ both, it answers at **0x10** and reads back power-up defaults (`74`/`75`/
       Controller JP5 (R28 / R30), PS module JP2 (R28 / R30), FET module JP3
       (R34 / R36), translator JP1 (R3 / R5) and JP3 (R11 / R13). Found
       2026-12-14 (see "PS module link test").
-- [ ] PS module: IC2 is labelled 3.3V but the BOM part is UA78M05CDCYR
-      (5 V). Check what is fitted and its output, and fix the BOM.
+- [ ] PS module: IC2 is drawn as an LT1129 3.3 V LDO (value "3.3V"), but
+      the BOM part is UA78M05CDCYR and the board has it: the "3.3V" rail
+      measures 5.0 V (2026-12-14). Keep 5 V: the AD5593R, IC3 74LVC1G17 and
+      side 1 of IC6 / IC7 are rated to 5.5 V, the AD5593R uses its internal
+      2.5 V reference, and the UltraVolt ENABLE (I/O4 -> IC3 -> R7 47R) gets
+      more margin. Respin: change the IC2 value to 78M05 / 5 V and rename the
+      "3.3V" net to +5V.
 - [ ] Controller: IC3 is fitted as 74LVC1G14 (inverting); schematic says
       1G17. Make the schematic / BOM match the part chosen and set
       `TRIGOUT_INVERT` to match (true for 1G14).
