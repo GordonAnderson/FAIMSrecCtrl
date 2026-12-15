@@ -129,8 +129,8 @@ jumpers within 2.1 V of the setting on the default cal; Mode button enables afte
    (manual setpoint, not on a driver), enable, meter on the supply sense
    output.
 2. `CALPSV` at two points ≥ 50 V apart, then `CALPSI` with a known load.
-   **Record:** whether I/O2 really is the voltage monitor and I/O3 the
-   current monitor (swap shows as a nonsense `GPSVM`).
+   Monitor channels are settled (I/O3 = voltage, I/O2 = current, confirmed
+   2026-12-14 with RADJ looped to EOUT_MON).
 3. `SAVE`.
 
 ## Stage 5 — PS + FET together, low voltage first

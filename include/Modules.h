@@ -7,10 +7,11 @@
 //  PS module (PSmoduleR1.0)
 //    I/O0  DAC  Voltage control  (OP1177 IC4 -> Ultravolt Vprog)
 //    I/O1  DAC  Current control  (OP1177 IC5 -> Ultravolt Iprog)
-//    I/O2  ADC  Voltage monitor  — VERIFY (I/O2 vs I/O3 assignment)
-//    I/O3  ADC  Current monitor  — VERIFY
+//    I/O2  ADC  Current monitor  (IOUT_MON via R19 10k / R17 100k)
+//    I/O3  ADC  Voltage monitor  (EOUT_MON via R20 100k / R18 47k; confirmed
+//               2026-12-14 by looping RADJ to EOUT_MON)
 //    I/O4  DO   Ultravolt enable (74LVC1G17 buffer), 1 = on
-//    I/O5  DO   RJ45 status LED (D1STAT via ISO7241), 0 = on — VERIFY polarity
+//    I/O5  DO   RJ45 status LED (D1STAT via ISO7241), 0 = on (confirmed 2026-12-14)
 //
 //  FET module (FETswitchModuleR1.0)
 //    I/O0  DAC  Over-temperature threshold (TL331 comparator, hardware trip)
@@ -27,8 +28,8 @@
 // PS module I/O
 #define PS_VCTRL     0
 #define PS_ICTRL     1
-#define PS_VMON      2
-#define PS_IMON      3
+#define PS_VMON      3
+#define PS_IMON      2
 #define PS_ENA       4
 #define PS_LED       5
 #define PS_DAC_MASK  0x03
